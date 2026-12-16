@@ -1,0 +1,196 @@
+import { createHash, createHmac, randomUUID } from 'node:crypto';
+
+const request = async (url, options) => {
+  const result = await fetch(url, { ...options, signal: AbortSignal.timeout(10000) });
+  if (!result.ok) throw new Error('外部服务 HTTP ' + result.status);
+  return result.json();
+};
+
+export const sha256 = value => createHash('sha256').update(value).digest('hex');
+const hmac = (key, value) => createHmac('sha256', key).update(value);
+
+export function createWeCom(config) {
+  const { WECOM_CORP_ID: corpId, WECOM_AGENT_ID: agentId, WECOM_SECRET: secret } = config;
+  const enabled = Boolean(corpId && agentId && secret);
+  let token = null;
+  let refresh = null;
+
+  async function getToken() {
+    if (token?.expires > Date.now()) return token.value;
+    if (!refresh) {
+      const url = new URL('https://qyapi.weixin.qq.com/cgi-bin/gettoken');
+      url.search = new URLSearchParams({ corpid: corpId, corpsecret: secret });
+      refresh = request(url).then(data => {
+        if (data.errcode || !data.access_token) throw new Error('企微 access_token ' + Number(data.errcode));
+        token = { value: data.access_token, expires: Date.now() + (Number(data.expires_in || 7200) - 120) * 1000 };
+        return token.value;
+      }).finally(() => { refresh = null; });
+    }
+    return refresh;
+  }
+
+  async function call(path, params = {}, body = null, retry = true) {
+    const url = new URL('https://qyapi.weixin.qq.com/cgi-bin/' + path);
+    url.search = new URLSearchParams({ ...params, access_token: await getToken() });
+    const result = await request(url, body && {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (retry && [40014, 42001].includes(result.errcode)) {
+      token = null;
+      return call(path, params, body, false);
+    }
+    if (result.errcode) throw new Error('企微 ' + path + ' ' + Number(result.errcode));
+    return result;
+  }
+
+  return {
+    enabled,
+    authorize(state, callback) {
+      const url = new URL('https://open.weixin.qq.com/connect/oauth2/authorize');
+      url.search = new URLSearchParams({
+        appid: corpId, agentid: agentId, redirect_uri: callback, response_type: 'code', scope: 'snsapi_base', state,
+      });
+      url.hash = 'wechat_redirect';
+      return url;
+    },
+    async identify(code) {
+      const result = await call('auth/getuserinfo', { code });
+      return result.userid || result.UserId || null;
+    },
+    async member(id) {
+      const result = await call('user/get', { userid: id });
+      return { id: result.userid, name: result.name || result.userid };
+    },
+    async send(recipient, notice, appUrl) {
+      const isReview = notice.kind === 'inquiry_received';
+      const target = isReview ? 'review=' + notice.inquiry_id : 'item=' + notice.item_id;
+      const result = await call('message/send', {}, {
+        touser: recipient,
+        msgtype: 'textcard',
+        agentid: Number(agentId),
+        textcard: {
+          title: notice.title,
+          description: notice.body.replace(/[<>&]/g, ''),
+          url: appUrl + '/?' + target,
+          btntxt: isReview ? '去报价' : '查看详情',
+        },
+        enable_duplicate_check: 1,
+        duplicate_check_interval: 1800,
+      });
+      if (result.invaliduser || result.unlicenseduser) throw new Error('企微消息接收成员不可用');
+    },
+  };
+}
+
+function createTencentSms(config) {
+  const enabled = Boolean(config.TENCENT_SECRET_ID && config.TENCENT_SECRET_KEY &&
+    config.TENCENT_SMS_APP_ID && config.TENCENT_SMS_TEMPLATE_ID && config.TENCENT_SMS_SIGN_NAME);
+  return {
+    enabled,
+    requiresCarrierConsent: false,
+    supportsRegion: phone => phone.startsWith('+86') || Boolean(config.TENCENT_SMS_INTL_TEMPLATE_ID),
+    async send(phone, code) {
+      const host = 'sms.tencentcloudapi.com';
+      const isDomestic = /^\+861[3-9]\d{9}$/.test(phone);
+      const template = isDomestic ? config.TENCENT_SMS_TEMPLATE_ID : config.TENCENT_SMS_INTL_TEMPLATE_ID;
+      const signName = isDomestic ? config.TENCENT_SMS_SIGN_NAME : config.TENCENT_SMS_INTL_SIGN_NAME;
+      if (!template) throw new Error('对应地区的短信模板未配置');
+      const body = JSON.stringify({
+        PhoneNumberSet: [phone],
+        SmsSdkAppId: config.TENCENT_SMS_APP_ID,
+        TemplateId: template,
+        ...(signName && { SignName: signName }),
+        TemplateParamSet: [code],
+      });
+      const timestamp = Math.floor(Date.now() / 1000);
+      const date = new Date(timestamp * 1000).toISOString().slice(0, 10);
+      const contentType = 'application/json; charset=utf-8';
+      const canonicalRequest = ['POST', '/', '', 'content-type:' + contentType + '\nhost:' + host + '\n', 'content-type;host', sha256(body)].join('\n');
+      const scope = date + '/sms/tc3_request';
+      const textToSign = ['TC3-HMAC-SHA256', timestamp, scope, sha256(canonicalRequest)].join('\n');
+      const dateKey = hmac('TC3' + config.TENCENT_SECRET_KEY, date).digest();
+      const serviceKey = hmac(dateKey, 'sms').digest();
+      const signingKey = hmac(serviceKey, 'tc3_request').digest();
+      const signature = hmac(signingKey, textToSign).digest('hex');
+      const result = await request('https://' + host + '/', {
+        method: 'POST',
+        headers: {
+          'Content-Type': contentType,
+          Authorization: 'TC3-HMAC-SHA256 Credential=' + config.TENCENT_SECRET_ID + '/' + scope +
+            ', SignedHeaders=content-type;host, Signature=' + signature,
+          'X-TC-Action': 'SendSms',
+          'X-TC-Timestamp': String(timestamp),
+          'X-TC-Version': '2021-01-11',
+          'X-TC-Region': config.TENCENT_SMS_REGION || 'ap-guangzhou',
+        },
+        body,
+      });
+      const status = result.Response?.SendStatusSet?.[0]?.Code;
+      if (status !== 'Ok') throw new Error('短信服务 ' + (status || result.Response?.Error?.Code || '未知错误'));
+    },
+  };
+}
+
+const aliyunCarriers = { mobile: '中国移动', unicom: '中国联通', telecom: '中国电信' };
+const aliyunEncode = value => encodeURIComponent(value).replace(/[!'()*]/g, char => '%' + char.charCodeAt(0).toString(16).toUpperCase());
+const aliyunErrorCode = code => typeof code === 'string' && /^[\w.-]{1,80}$/.test(code) ? code : '未知错误';
+
+async function aliyunCall(config, host, action, version, params) {
+  // Both APIs accept RPC parameters in a form body, keeping phone numbers and codes out of URLs.
+  const body = Object.entries(params).map(([name, value]) => `${aliyunEncode(name)}=${aliyunEncode(value)}`).join('&');
+  const bodyHash = sha256(body);
+  const headers = {
+    'content-type': 'application/x-www-form-urlencoded', host,
+    'x-acs-action': action, 'x-acs-version': version,
+    'x-acs-date': new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+    'x-acs-signature-nonce': randomUUID(), 'x-acs-content-sha256': bodyHash,
+  };
+  if (config.ALIBABA_CLOUD_SECURITY_TOKEN) headers['x-acs-security-token'] = config.ALIBABA_CLOUD_SECURITY_TOKEN;
+  const names = Object.keys(headers).sort();
+  const canonical = ['POST', '/', '', names.map(name => `${name}:${headers[name]}\n`).join(''), names.join(';'), bodyHash].join('\n');
+  const algorithm = 'ACS3-HMAC-SHA256';
+  const signature = hmac(config.ALIBABA_CLOUD_ACCESS_KEY_SECRET, algorithm + '\n' + sha256(canonical)).digest('hex');
+  headers.authorization = `${algorithm} Credential=${config.ALIBABA_CLOUD_ACCESS_KEY_ID},SignedHeaders=${names.join(';')},Signature=${signature}`;
+  const response = await fetch(`https://${host}/`, { method: 'POST', headers, body, signal: AbortSignal.timeout(8000), redirect: 'error' });
+  const result = await response.json();
+  if (!response.ok && result.Code === 'OK') throw new Error(action + ' HTTP ' + response.status);
+  return result;
+}
+
+function createAliyunSms(config) {
+  const carrierCodes = (config.ALIYUN_SMS_CARRIERS ?? 'mobile,unicom').split(',').map(code => code.trim());
+  const carriers = [...new Set(carrierCodes.filter(code => Object.hasOwn(aliyunCarriers, code)).map(code => aliyunCarriers[code]))];
+  const codeVariable = config.ALIYUN_SMS_CODE_VARIABLE || 'code';
+  const enabled = Boolean(config.ALIBABA_CLOUD_ACCESS_KEY_ID && config.ALIBABA_CLOUD_ACCESS_KEY_SECRET &&
+    config.ALIYUN_SMS_SIGN_NAME && config.ALIYUN_SMS_TEMPLATE_CODE && config.ALIYUN_CPNS_AUTH_CODE &&
+    carrierCodes.every(code => Object.hasOwn(aliyunCarriers, code)) && /^[A-Za-z][A-Za-z0-9_]*$/.test(codeVariable));
+  return {
+    enabled,
+    carriers,
+    requiresCarrierConsent: true,
+    supportsRegion: phone => /^\+861[3-9]\d{9}$/.test(phone),
+    async canSendTo(phone) {
+      const result = await aliyunCall(config, 'dytnsapi.aliyuncs.com', 'DescribePhoneNumberOperatorAttribute', '2020-02-17', {
+        AuthCode: config.ALIYUN_CPNS_AUTH_CODE, InputNumber: sha256(phone.slice(3)).toUpperCase(), Mask: 'SHA256',
+      });
+      if (result.Code === 'PhoneNumberNotfound') return false;
+      if (result.Code !== 'OK') throw new Error('阿里云运营商查询 ' + aliyunErrorCode(result.Code));
+      return carriers.includes(result.Data?.Carrier);
+    },
+    async send(phone, code) {
+      const result = await aliyunCall(config, 'dysmsapi.aliyuncs.com', 'SendSms', '2017-05-25', {
+        PhoneNumbers: phone.slice(3), SignName: config.ALIYUN_SMS_SIGN_NAME, TemplateCode: config.ALIYUN_SMS_TEMPLATE_CODE,
+        TemplateParam: JSON.stringify({ [codeVariable]: code }),
+      });
+      if (result.Code !== 'OK') throw new Error('阿里云短信发送 ' + aliyunErrorCode(result.Code));
+    },
+  };
+}
+
+export function createSms(config) {
+  if (config.SMS_PROVIDER === 'aliyun') return createAliyunSms(config);
+  if (!config.SMS_PROVIDER || config.SMS_PROVIDER === 'tencent') return createTencentSms(config);
+  return { enabled: false };
+}

@@ -1,0 +1,22 @@
+[Unit]
+Description=Barsan Quotation System
+After=network.target
+
+[Service]
+Type=simple
+User=barsan-quote
+DynamicUser=yes
+WorkingDirectory=/opt/barsan-quote
+EnvironmentFile=/etc/barsan-quote/app.env
+ExecStart=/usr/bin/env node /opt/barsan-quote/server/index.mjs
+StateDirectory=barsan-quote
+StateDirectoryMode=0700
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+Restart=on-failure
+RestartSec=3s
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,18 @@
+{
+  "name": "barsan-quotation-workspace",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node server/index.mjs --demo",
+    "start": "node server/index.mjs"
+  },
+  "dependencies": {
+    "busboy": "1.6.0",
+    "csv-parse": "7.0.3",
+    "saxes": "6.0.0",
+    "yauzl": "3.4.0"
+  }
+}
