@@ -986,6 +986,7 @@ function renderInquiryPage() {
   if (link && link.employee === state.session.employee.id && pageAllowed('clients')) {
     const form = page.querySelector('.inquiry-form');
     form.dataset.client = link.id;
+    if (link.fromToolbar) form.dataset.fromToolbar = '1';
     form.elements.customer_name.value = link.name;
     const tick = document.createElement('p');
     tick.className = 'hint';
@@ -1749,6 +1750,15 @@ function profiles() {
 
 const loginMessages = { expired: '授权已失效，请重新登录。', member: '请使用应用可见范围内的企业微信账号。', inactive: '该员工已停用，请联系管理员。', failed: '企微授权未完成，请重试或联系管理员。' };
 
+function showToolbarUnavailable() {
+  app.innerHTML = `<div class="public-layout"><header class="public-header">${brand()}</header>
+    <main class="login-main"><section class="panel login-card" role="status">
+      <span class="tile-icon jade">${icon('shield', 23)}</span><h1>当前账号暂未开放</h1>
+      <p>聊天工具栏正在小范围试用。你可以继续在工作台使用原有功能。</p>
+      <a class="button secondary" href="/">打开工作台</a>
+    </section></main></div>`;
+}
+
 function renderLogin() {
   const message = loginMessages[new URLSearchParams(location.search).get('login')];
   app.innerHTML = `<div class="public-layout"><header class="public-header">${brand()}<a class="button secondary" href="/customer">客户查询</a></header>
@@ -2111,6 +2121,10 @@ const formHandlers = {
       ...(form.dataset.client && { service_client_id: Number(form.dataset.client) }),
       items: items.length ? items : [{}],
     }));
+    if (form.dataset.fromToolbar === '1') {
+      await desk.confirmInquiry(Number(form.dataset.client));
+      if (!form.isConnected) return;
+    }
     const result = await api('/inquiries', upload);
     if (form.isConnected) await leaveInquiryPage(form.dataset.client ? null : pageAllowed('mine') ? 'mine' : 'dashboard');
     toast('已提交 ' + n(result.item_ids.length) + ' 项询价');
@@ -2382,6 +2396,10 @@ async function initialize() {
   if (state.session.demo && !state.session.employee && !sessionStorage.getItem('barsan-logged-out')) {
     await api('/demo/login', { id: 'demo-admin' });
     state.session = await api('/session');
+  }
+  if (requestParams.get('login') === 'toolbar' ||
+      (toolbarLink && state.session.employee && !pageAllowed('assistant'))) {
+    return showToolbarUnavailable();
   }
   if (!state.session.employee) {
     if (state.session.wecom && /wxwork/i.test(navigator.userAgent) && !new URLSearchParams(location.search).has('login')) {

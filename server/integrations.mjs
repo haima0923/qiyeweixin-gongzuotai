@@ -41,7 +41,11 @@ export function createWeCom(config) {
       token = null;
       return call(path, params, body, false);
     }
-    if (result.errcode) throw new Error('企微 ' + path + ' ' + Number(result.errcode));
+    if (result.errcode) {
+      const error = new Error('企微 ' + path + ' ' + Number(result.errcode));
+      error.wecomCode = Number(result.errcode);
+      throw error;
+    }
     return result;
   }
 

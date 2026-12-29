@@ -360,6 +360,14 @@ async function oauth(req, res, url) {
     const id = await wecom.identify(code);
     if (!id) return redirect(res, '/?login=member');
     let employee = db.get('SELECT * FROM employees WHERE id = ?', id);
+    // 部门可见的聊天工具栏不能为未参与试用的成员创建账号或授予新会话。
+    if (next === 'toolbar=1') {
+      const staff = employee?.active && serviceEmployee(employeeView(employee, roleSettings(db)), service.mode);
+      if (!staff || !hasPermission(staff,'serviceAI') ||
+          !(hasPermission(staff,'serviceOwn') || hasPermission(staff,'serviceAll'))) {
+        return redirect(res, '/?login=toolbar');
+      }
+    }
     if (!employee) {
       const member = await wecom.member(id).catch(() => null);
       employee = addEmployee(id, member?.name || id, bootstrapAdmins.includes(id) ? ['sales', 'admin'] : ['sales']);

@@ -33,7 +33,10 @@ export function createToolbar({ db, clients, wecom, env, appKey, appUrl }) {
     assert(input.entry === 'single_chat_tools' && /^[a-zA-Z0-9_-]{5,128}$/.test(value), 400, '请从客户单聊工具栏打开');
     let contact;
     try { contact = await wecom.contactFor(user.id, value); }
-    catch { throw new HttpError(502, '企微未能核实客户关系，请检查客户联系权限和可见范围'); }
+    catch (error) {
+      if (error.wecomCode === 48002) throw new HttpError(502, '当前应用未获得企微客户联系接口权限（48002），请核对可调用应用');
+      throw new HttpError(502, '企微未能核实客户关系，请检查客户联系权限和可见范围');
+    }
     const current = authorize();
     guard(current);
     assert(user.id === current.id && contact, 403, '无法确认当前员工是该客户的跟进人');

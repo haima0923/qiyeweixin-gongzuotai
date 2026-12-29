@@ -357,6 +357,13 @@ export function createServiceDesk(ui) {
     }
   }
 
+  async function confirmInquiry(id) {
+    const result = await currentContact(api);
+    if (!result.client_id || result.client_id !== id || (toolbar && toolbar.proofKey !== result.proofKey)) {
+      throw new Error('当前单聊与询价客户不一致。已保留填写内容，请切回原单聊再提交。');
+    }
+  }
+
   function page() {
     const d = state.result;
     if (!d) return '<div class="empty" role="status">正在加载…</div>';
@@ -391,7 +398,8 @@ export function createServiceDesk(ui) {
     const article = () => d.items.find(r => r.id === Number(ref));
     target.disabled = true;
     try {
-      if (toolbar && c && ['generate','adopt','append','replace','copy-reply','inquiry','source','match','history-chat'].includes(op)) {
+      if (toolbar && c && ['generate','adopt','append','replace','copy-reply','inquiry','source','match','history-chat',
+        'search-knowledge','suggested-profile','suggested-task','record','link','new-task','edit','unbind'].includes(op)) {
         await confirmContext(c);
       }
       switch (op) {
@@ -417,7 +425,7 @@ export function createServiceDesk(ui) {
         case 'cancel-pending':
           return confirm('取消以下待办',d.tasks.filter(t=>t.status==='pending').map(t =>
             `<p>${moment(t.due_at,true)} · ${esc(t.note)}</p>`).join(''),'cancel-pending');
-        case 'inquiry': return openInquiryPage({ id:c.id, name:c.name });
+        case 'inquiry': return openInquiryPage({ id:c.id, name:c.name, fromToolbar:Boolean(toolbar) });
         case 'link': return await linkForm();
         case 'confirm-link':
           return confirm('确认关联询价', `将 ${code(ref)} 关联至 ${esc(c.name)}，档案中的阶段和成交统计将按原始报价、订单更新。`,'link',ref);
@@ -542,5 +550,5 @@ export function createServiceDesk(ui) {
     toolbar = null;
     for (const page of Object.keys(filters)) filters[page] = {};
   }
-  return { hasPage, enter, load, page, click, submit, summary, identify, reset };
+  return { hasPage, enter, load, page, click, submit, summary, identify, confirmInquiry, reset };
 }

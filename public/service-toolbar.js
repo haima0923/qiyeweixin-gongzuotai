@@ -24,8 +24,14 @@ export async function currentContact(api) {
     if (!current?.userId) throw new Error('contact');
   } catch (error) {
     sdk = undefined;
-    throw new Error(error.message === 'entry' ? '仅支持外部客户单聊工具栏。群聊和普通工作台请手动选择客户。' :
-      '未能识别当前客户，请检查应用权限和签名，或重新打开单聊工具栏。');
+    const message = String(error?.errMsg || error?.err_msg || error?.message || '');
+    if (message === 'entry' || /without context of external contact/i.test(message)) {
+      throw new Error('仅支持外部客户单聊工具栏。群聊和普通工作台请手动选择客户。');
+    }
+    if (/no permission|permission denied|access denied/i.test(message)) {
+      throw new Error('企微未授权识别当前客户。请核对客户联系的可调用应用、成员使用范围和应用签名。');
+    }
+    throw new Error('未能识别当前客户，请检查应用权限和签名，或重新打开单聊工具栏。');
   }
   const result = await api('/service/toolbar/resolve',{ entry:'single_chat_tools',userId:current.userId });
   // 只在当前页面内存比较上下文，不写入地址、存储或页面。
