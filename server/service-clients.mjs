@@ -123,7 +123,8 @@ export function createClients(db, domain, scopeUser = user => user) {
 
   // 仅由已核实企微跟进关系的内部调用传入 externalHash，普通 JSON 字段不会影响绑定。
   function create(user, input, externalHash = null) {
-    const v = readProfile(input);
+    const numbered = externalHash && input.numbered === true;
+    const v = readProfile(numbered ? { ...input, name: '未命名客户' } : input);
     return db.transaction(() => {
       const owner = ownerOf(user, input, user.id);
       assert(canEditClient(user, { owner }), 403, '没有新建客户权限');
@@ -134,6 +135,8 @@ export function createClients(db, domain, scopeUser = user => user) {
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, owner, v.name, v.company, v.phone, v.source,
         v.products, v.summary, v.stage, v.lostReason, user.id, time, time, externalHash,
         externalHash ? time : null, externalHash ? user.id : null).lastInsertRowid;
+      // 仅在本人选择按编号建档时使用台账的内部编号，无需在称呼中暴露企微标识。
+      if (numbered) db.run("UPDATE service_clients SET name='未命名客户 #' || id WHERE id=?", id);
       event(db, id, user, 'created', externalHash ? '从企微单聊建档并关联联系人' : '新建客户档案', time);
       return { id };
     });

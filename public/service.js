@@ -313,21 +313,32 @@ export function createServiceDesk(ui) {
   function confirm(title, content, op, data = '') {
     openModal(title,form(op, `<div class="svc-confirm">${content}</div>${modalActions('确认')}`, `data-ref="${esc(data)}"`));
   }
+  const contactSources = { remark:'你的备注', nickname:'微信昵称', display:'对外名称', full:'企业全称', short:'企业简称' };
+  function nameChoices() {
+    if (!toolbar.name) return '<small>企微没有提供可用称呼。可填写称呼，或先按客户编号建档，之后再改名。</small>';
+    return ['name','alternateName'].filter(key=>toolbar[key]).map(key=>{
+      const source = key === 'name' ? toolbar.nameSource : toolbar.alternateSource;
+      return `<button type="button" class="svc-name-choice" data-action="service" data-op="pick-name"
+        data-ref="${key}" aria-pressed="${key === 'name'}"><span>${esc(contactSources[source] || '企微资料')}</span>
+        <bdi>${esc(toolbar[key])}</bdi>${icon('check',16)}</button>`;
+    }).join('');
+  }
   function toolbarScreen() {
     if (toolbar?.error) return panel('企微单聊接待',`<div class="svc-pad" role="alert"><p>${esc(toolbar.error)}</p>
       <div class="svc-actions">${button('identify','重新识别','','primary','refresh')}${button('reset','手动选择客户')}</div></div>`);
     if (!toolbar?.proof) return empty('正在核对当前单聊客户…');
-    const sources = { remark:'你的备注', nickname:'微信昵称', display:'对外名称', full:'企业全称', short:'企业简称' };
     const entry = (key, title, limit, hint) => {
       const value = toolbar[key];
-      const source = value ? sources[toolbar[key+'Source']] || '企微资料' : '企微未提供';
+      const source = value ? contactSources[toolbar[key+'Source']] || '企微资料' : '企微未提供';
       return input(`${title}<em>${esc(source)}</em>`,
-        `<input name="${key}" aria-label="${title}" dir="auto" maxlength="${limit}" value="${esc(value)}" placeholder="${hint}" ${key === 'name' ? 'required' : ''}>`);
+        `<input name="${key}" aria-label="${title}" dir="auto" maxlength="${limit}" value="${esc(value)}" placeholder="${hint}" ${key === 'name' && value ? 'required' : ''}>`);
     };
     return panel('确认当前客户', `<div class="svc-pad svc-contact-confirm">
       <p role="status">${icon('check',17)}已识别当前单聊，尚未关联档案</p>
-      ${form('contact',entry('name','客户称呼',80,'请填写便于识别的称呼') + entry('company','公司（选填）',160,'可留空，稍后补充') +
-        '<button type="submit" class="button primary">新建并关联</button>', 'autocomplete="off"')}
+      <div class="svc-name-options" role="group" aria-label="选用企微称呼">${nameChoices()}</div>
+      ${form('contact',entry('name','客户称呼',80,toolbar.name ? '请填写便于识别的称呼' : '可填称呼或按编号建档') +
+        entry('company','公司（选填）',160,'可留空，稍后补充') +
+        `<button type="submit" class="button primary">${toolbar.name ? '新建并关联' : '用编号建档并关联'}</button>`, 'autocomplete="off"')}
       ${button('choose-contact','关联本人已有客户','','secondary','users')}
       <small>不会修改企微备注，也不会向客户发消息。</small></div>`,
       button('identify','重新识别','','text','refresh'));
@@ -455,6 +466,13 @@ export function createServiceDesk(ui) {
         case 'template': return articleForm(templates[Number(ref)]);
         case 'retry': return await loadPage();
         case 'identify': return await identify();
+        case 'pick-name': {
+          if (!toolbar?.proof || !['name','alternateName'].includes(ref) || !toolbar[ref]) return;
+          const name = target.closest('.svc-contact-confirm').querySelector('input[name="name"]');
+          name.value = toolbar[ref];
+          name.dispatchEvent(new Event('input',{bubbles:true}));
+          return;
+        }
         case 'choose-contact': return await chooseContact();
         case 'bind': return confirm('关联当前联系人',`请确认已核对此客户，关联后将打开所选档案。`,'bind',ref);
         case 'unbind': return confirm('解除企微关联','后续单聊不再自动打开该客户，业务记录将保留。','unbind');
@@ -527,11 +545,15 @@ export function createServiceDesk(ui) {
       }
       case 'contact': case 'bind': {
         const [clientId,version] = (ref || '').split('/');
+        const active = toolbar;
+        if (!active?.proof) throw new Error('会话已变化，请重新识别客户');
+        const useNumber = op === 'contact' && !active.name && !values.name?.trim();
         const contact = await currentContact(api);
-        if (contact.client_id || contact.proofKey !== toolbar.proofKey) throw new Error('会话已变化，请重新识别客户');
+        if (active !== toolbar || contact.client_id || contact.proofKey !== active.proofKey) throw new Error('会话已变化，请重新识别客户');
         const result = await api('/service/toolbar/bind',{ ...values,proof:contact.proof,
-          ...(op === 'bind' ? { action:'bind',client_id:Number(clientId),revision:Number(version) } : { action:'create' }) });
+          ...(op === 'bind' ? { action:'bind',client_id:Number(clientId),revision:Number(version) } : { action:useNumber ? 'numbered' : 'create' }) });
         close();
+        if (active !== toolbar) return;
         return navigate('assistant',{ id:result.id,tab:'assist',toolbar:true });
       }
       case 'unbind':
@@ -549,8 +571,17 @@ export function createServiceDesk(ui) {
 
   app.addEventListener('input', event => {
     const field = event.target;
-    if (field.form?.dataset.op === 'contact') {
-      field.closest('label').querySelector('em').hidden = field.value !== field.defaultValue;
+    if (field.form?.dataset.op !== 'contact' || !toolbar?.proof) return;
+    const label = field.closest('label').querySelector('em');
+    const initial = field.value === field.defaultValue;
+    const alternate = field.name === 'name' && field.value === toolbar.alternateName;
+    const source = alternate ? toolbar.alternateSource : toolbar[field.name+'Source'];
+    label.textContent = initial || alternate ? contactSources[source] || '企微未提供' : field.value ? '手动填写' : '未填写';
+    if (field.name === 'name') {
+      if (!toolbar.name) field.form.querySelector('[type="submit"]').textContent = field.value.trim() ? '新建并关联' : '用编号建档并关联';
+      for (const choice of app.querySelectorAll('.svc-name-choice')) {
+        choice.setAttribute('aria-pressed',String(toolbar[choice.dataset.ref] === field.value));
+      }
     }
   });
   dialog.addEventListener('change', event => {

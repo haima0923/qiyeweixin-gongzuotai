@@ -58,7 +58,7 @@ test('单聊桌面版在本地加载随包企微 SDK，从入口环境到服务�
       if(!grant) return Response.json({errcode:48002});
       assert.equal(searchParams.get('external_userid'),contact);
       return Response.json({errcode:0,external_contact:{external_userid:contact,name:'客户甲',corp_name:'演练'},
-         follow_user:[{userid:follow?admin.id:sales.id}]});
+         follow_user:[{userid:follow?admin.id:sales.id,remark:'A',description:'内部信息',remark_mobiles:['123456789']}]});
     }
     throw new Error('未预期的出站调用');
   });
@@ -76,6 +76,9 @@ test('单聊桌面版在本地加载随包企微 SDK，从入口环境到服务�
   assert.equal(first.nameSource,'display');
   assert.equal(first.company,'演练');
   assert.equal(first.companySource,'short');
+  assert.equal(first.alternateName,'A');
+  assert.equal(first.alternateSource,'remark');
+  assert.doesNotMatch(JSON.stringify(first),/内部信息|123456789/);
   const made=await api('/service/toolbar/bind',{proof:first.proof,action:'create',name:first.name,company:first.company});
   const known=await currentContact(api);
   assert.equal(known.client_id,made.id);
@@ -142,7 +145,8 @@ test('单聊资料优先用本人备注，忽略空白备注，企业全称优�
       {userid:'other',remark:'他人备注',remark_corp_name:'他人公司'},staff]});
   });
   const read=()=>wecom.contactFor(staff.userid,id);
-  assert.deepEqual(await read(),{name:'自己的备注',company:'自己的公司备注',nameSource:'remark',companySource:'remark'});
+  assert.deepEqual(await read(),{name:'自己的备注',company:'自己的公司备注',nameSource:'remark',companySource:'remark',
+    alternateName:'外部联系人',alternateSource:'display'});
   staff.remark=' ';
   staff.remark_corp_name=' \u200b\uFEFF　';
   assert.deepEqual(await read(),{name:'外部联系人',company:'示例有限公司',nameSource:'display',companySource:'full'});
@@ -160,6 +164,61 @@ test('单聊资料优先用本人备注，忽略空白备注，企业全称优�
   external_contact.name='A';
   assert.equal((await read()).name,'A');
   assert.equal(await wecom.contactFor('stranger',id),null);
+});
+
+test('单聊短代号、标点和有效备注分别处理，昵称和本人的有效备注可独立选择',async t=>{
+  const wecom=createWeCom({WECOM_CORP_ID:'mock',WECOM_AGENT_ID:'123',WECOM_SECRET:'mock'});
+  const customer={external_userid:'wmTest003',name:'虚构昵称',type:1};
+  const staff={userid:'tester',remark_corp_name:'***'};
+  t.mock.method(globalThis,'fetch',async url=>{
+    if(url.pathname.endsWith('/gettoken'))return Response.json({access_token:'sim'});
+    assert.equal(url.pathname,'/cgi-bin/externalcontact/get');
+    return Response.json({errcode:0,external_contact:customer,follow_user:[staff]});
+  });
+  const resolve=async remark=>{
+    staff.remark=remark;
+    return wecom.contactFor(staff.userid,customer.external_userid);
+  };
+  const first={name:'虚构昵称',nameSource:'nickname',company:'',companySource:''};
+  for(const symbol of ['.','*','-','/','--','＿','。','*\u200b*','~']) assert.deepEqual(await resolve(symbol),first);
+  assert.deepEqual(await resolve(customer.name),{...first,nameSource:'remark'});
+  for(const code of ['A','0','9']) assert.deepEqual(await resolve(code),{...first,alternateName:code,alternateSource:'remark'});
+  for(const label of ['林','Mina','李先生','🦋']) assert.deepEqual(await resolve(label),{...first,name:label,
+    nameSource:'remark',alternateName:customer.name,alternateSource:'nickname'});
+  customer.name='.';
+  assert.equal((await resolve('A')).name,'A');
+  assert.equal((await resolve('*')).name,'');
+});
+
+test('无有效称呼时仅经本人明确选择按台账编号建档，重复关联和跨人使用均被拒绝',async t=>{
+  const {db,domain,admin}=fixture(t);
+  let name='';
+  const wecom={enabled:true,contactFor:async()=>({name,company:''})};
+  const service=createService({db,domain,env:pilot,wecom,demo:false,appKey:'fixture-only',
+    appUrl:'https://example.invalid',rate(){}});
+  const send=(path,data)=>service.api('POST',new URL('/api/service/'+path,'https://example.invalid'),()=>admin,async()=>data);
+  const resolve=()=>send('toolbar/resolve',{entry:'single_chat_tools',userId:'wmPrivateTest001'});
+  const bind=proof=>send('toolbar/bind',{action:'numbered',proof,company:'虚构贸易'});
+  await assert.rejects(send('clients',{name:'',numbered:true}),{status:400});
+  name='已有昵称';
+  await assert.rejects(bind((await resolve()).proof),{status:409});
+  name='';
+  const {proof}=await resolve(),second=await resolve();
+  await assert.rejects(service.api('POST',new URL('/api/service/toolbar/bind','https://example.invalid'),
+    ()=>({...admin,id:'other-admin'}),async()=>({action:'numbered',proof})),{status:409});
+  await assert.rejects(send('toolbar/bind',{action:'create',name:'',proof}),{status:400});
+  await assert.rejects(send('toolbar/bind',{action:'numbered',name:'已填入称呼',proof}),{status:409});
+  assert.equal(db.get('SELECT count(*) AS n FROM service_clients').n,0);
+  const {id}=await bind(proof);
+  const profile=db.get('SELECT * FROM service_clients WHERE id=?',id);
+  assert.equal(profile.name,'未命名客户 #'+id);
+  assert.equal(profile.company,'虚构贸易');
+  assert.equal(profile.owner,admin.id);
+  assert.doesNotMatch(JSON.stringify(profile),/wmPrivateTest001/);
+  await assert.rejects(bind(proof),{status:409});
+  await assert.rejects(bind(second.proof),{status:409});
+  assert.deepEqual(await resolve(),{client_id:id});
+  assert.equal(db.get('SELECT count(*) AS n FROM service_clients').n,1);
 });
 
 const pilot = {

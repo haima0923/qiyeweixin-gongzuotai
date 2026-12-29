@@ -16,7 +16,9 @@ function contactText(raw, limit) {
     .replace(/[\u200b\u202a-\u202e\u2066-\u2069\ufeff]/gu, '').trim()
     .slice(0, limit).replace(/[\ud800-\udbff]$/, '').trimEnd();
   // 保留阿拉伯语、组合文字和 emoji 内部的连接符。
-  return /[^\s\p{Default_Ignorable_Code_Point}\u2800]/u.test(value) ? value : '';
+  const visible = value.replace(/[\s\p{Default_Ignorable_Code_Point}\u2800]/gu, '');
+  // 纯标点（例如 "."、"***"）不能作为称呼或公司。保留单字、字母和表情昵称。
+  return visible && !/^[\p{P}~+=|<>^$]+$/u.test(visible) ? value : '';
 }
 
 function contactProfile(profile, staff) {
@@ -25,9 +27,15 @@ function contactProfile(profile, staff) {
   const companyRemark = contactText(staff.remark_corp_name, 160);
   const full = contactText(profile.corp_full_name, 160);
   const short = contactText(profile.corp_name, 160);
+  const displaySource = profile.type === 1 ? 'nickname' : 'display';
+  // 单个字母或数字常是排序标记。另有更完整的昵称时优先预填昵称，仍可切回本人备注。
+  const useRemark = remark && !(/^[a-z0-9]$/i.test(remark) && display && display !== remark);
+  const alternative = remark && display && remark !== display;
   return {
-    name: remark || display,
-    nameSource: remark ? 'remark' : display ? (profile.type === 1 ? 'nickname' : 'display') : '',
+    name: useRemark ? remark : display,
+    nameSource: useRemark ? 'remark' : display ? displaySource : '',
+    ...(alternative && { alternateName: useRemark ? display : remark,
+      alternateSource: useRemark ? displaySource : 'remark' }),
     company: companyRemark || full || short,
     companySource: companyRemark ? 'remark' : full ? 'full' : short ? 'short' : '',
   };

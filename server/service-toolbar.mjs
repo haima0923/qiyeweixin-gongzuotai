@@ -49,17 +49,20 @@ export function createToolbar({ db, clients, wecom, env, appKey, appUrl }) {
     cleanup();
     const proof = token();
     if (pending.size >= 500) pending.delete(pending.keys().next().value);
-    pending.set(proof, { actor: user.id, hash, expires: Date.now() + 180000 });
+    pending.set(proof, { actor: user.id, hash, allowNumber: !contact.name, expires: Date.now() + 180000 });
     return { proof, name: contact.name, company: contact.company,
-      nameSource: contact.nameSource, companySource: contact.companySource };
+      nameSource: contact.nameSource, companySource: contact.companySource,
+      ...(contact.alternateName && { alternateName: contact.alternateName, alternateSource: contact.alternateSource }) };
   }
   function bind(user, input) {
     guard(user);
     const proof = clean(input.proof, 64, '关联凭证');
     const p = pending.get(proof);
     assert(p && p.actor === user.id && p.expires > Date.now(), 409, '客户关联已失效，请重新识别');
-    const result = input.action === 'create'
-      ? clients.create(user, { name: input.name, company: input.company, source: '企业微信单聊' }, p.hash)
+    const numbered = input.action === 'numbered';
+    if (numbered) assert(p.allowNumber && !clean(input.name, 80, '客户称呼', false), 409, '称呼已变化，请重新识别并核对后建档');
+    const result = input.action === 'create' || numbered
+      ? clients.create(user, { name: input.name, company: input.company, source: '企业微信单聊', numbered }, p.hash)
       : db.transaction(() => {
         assert(input.action === 'bind', 400, '请选择新建或关联档案');
         const c = clients.client(user, input.client_id, 'edit');
