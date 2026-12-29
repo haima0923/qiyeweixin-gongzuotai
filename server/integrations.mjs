@@ -45,8 +45,45 @@ export function createWeCom(config) {
     return result;
   }
 
+  const tickets = new Map();
+  async function getTicket(agent) {
+    const current = tickets.get(agent);
+    if (current?.expires > Date.now()) return current.value;
+    if (current?.pending) return current.pending;
+    const pending = (agent ? call('ticket/get', { type: 'agent_config' }) : call('get_jsapi_ticket'))
+      .then(result => {
+        if (!result.ticket) throw new Error('企微票据不可用');
+        tickets.set(agent, { value: result.ticket, expires: Date.now() + (Number(result.expires_in || 7200) - 120) * 1000 });
+        return result.ticket;
+      }).catch(error => { tickets.delete(agent); throw error; });
+    tickets.set(agent, { pending });
+    return pending;
+  }
+
   return {
     enabled,
+    async signature(url, agent) {
+      const ticket = await getTicket(agent);
+      const timestamp = Math.floor(Date.now() / 1000);
+      const nonceStr = randomUUID().replaceAll('-', '');
+      const signature = createHash('sha1')
+        .update('jsapi_ticket=' + ticket + '&noncestr=' + nonceStr + '&timestamp=' + timestamp + '&url=' + url)
+        .digest('hex');
+      return { timestamp, nonceStr, signature };
+    },
+    async contactFor(userId, externalId) {
+      let cursor = '';
+      for (let page = 0; page < 10; page++) {
+        const data = await call('externalcontact/get', { external_userid: externalId, ...(cursor && { cursor }) });
+        if (data.external_contact?.external_userid !== externalId) return null;
+        const staff = data.follow_user?.find(r => r.userid === userId);
+        if (staff) return { name: String(staff.remark || data.external_contact.name || '').slice(0,80),
+          company: String(staff.remark_corp_name || data.external_contact.corp_name || '').slice(0,160) };
+        cursor = data.next_cursor;
+        if (!cursor) break;
+      }
+      return null;
+    },
     authorize(state, callback) {
       const url = new URL('https://open.weixin.qq.com/connect/oauth2/authorize');
       url.search = new URLSearchParams({
@@ -65,7 +102,9 @@ export function createWeCom(config) {
     },
     async send(recipient, notice, appUrl) {
       const isReview = notice.kind === 'inquiry_received';
-      const target = isReview ? 'review=' + notice.inquiry_id : 'item=' + notice.item_id;
+      const followup = notice.kind === 'service_followup';
+      if (followup && (!Number.isSafeInteger(notice.client_id) || notice.client_id <= 0)) throw new Error('无效的客户记录编号');
+      const target = followup ? 'client=' + notice.client_id : isReview ? 'review=' + notice.inquiry_id : 'item=' + notice.item_id;
       const result = await call('message/send', {}, {
         touser: recipient,
         msgtype: 'textcard',
@@ -74,7 +113,7 @@ export function createWeCom(config) {
           title: notice.title,
           description: notice.body.replace(/[<>&]/g, ''),
           url: appUrl + '/?' + target,
-          btntxt: isReview ? '去报价' : '查看详情',
+          btntxt: followup ? '去跟进' : isReview ? '去报价' : '查看详情',
         },
         enable_duplicate_check: 1,
         duplicate_check_interval: 1800,

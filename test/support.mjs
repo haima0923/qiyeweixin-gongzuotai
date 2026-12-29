@@ -30,7 +30,7 @@ export async function startApp(t, overrides = {}, demo = true) {
   const root = fileURLToPath(new URL('../', import.meta.url));
   const server = spawn(process.execPath, ['server/index.mjs', ...(demo ? ['--demo'] : [])], {
     cwd: root, windowsHide: true, env: {
-      ...process.env, HOST: '127.0.0.1', PORT: port, DEMO_PORT: port, DB_PATH: path, DEMO_DB_PATH: path,
+      ...process.env, HOST: '127.0.0.1', PORT: port, DEMO_PORT: port, DB_PATH: demo ? join(temp, 'unused.sqlite') : path, DEMO_DB_PATH: demo ? path : join(temp, 'unused.sqlite'),
       DEMO_APP_URL: '', APP_URL: 'https://example.invalid', APP_KEY: 'test-only-'.repeat(4),
       WECOM_CORP_ID: '', WECOM_SECRET: '', SMS_PROVIDER: 'off', TENCENT_SECRET_ID: '',
       SERVICE_AI_URL: '', DEMO_SERVICE_AI_URL: '', ...overrides,

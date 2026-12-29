@@ -251,7 +251,7 @@ export function createDomain(db, wecomEnabled) {
     }
   }
 
-  function submit(employee, data, photos = [], files = []) {
+  function submit(employee, data, photos = [], files = [], onCreated) {
     assert(has(employee, 'createInquiry'), 403, '当前员工没有发起询价权限');
     let name = inquiryText(data.customer_name, '客户名称').trim();
     const legacyPhone = String(data.customer_phone ?? '').slice(0, 120);
@@ -280,6 +280,7 @@ export function createDomain(db, wecomEnabled) {
       const timestamp = now();
       const inquiry = db.run('INSERT INTO inquiries (owner,customer_name,customer_phone,created_at) VALUES (?,?,?,?)',
         employee.id, name, '', timestamp).lastInsertRowid;
+      onCreated?.(Number(inquiry));
       for (const file of files) {
         db.run('INSERT INTO inquiry_files (inquiry_id,name,bytes,file_key) VALUES (?,?,?,?)',
           inquiry, file.name, file.bytes ?? Buffer.alloc(0), file.key ?? null);
@@ -1108,6 +1109,16 @@ export function createDomain(db, wecomEnabled) {
     return record;
   }
 
+  // 兼容已发布的手机号订单查询入口；身份仅来自客户短信会话。
+  function verifiedCustomerOrders(phone) {
+    if (!phone) return [];
+    const orders = db.all(`SELECT i.product,i.spec,i.quantity,i.unit,o.id,o.status,o.tracking,o.updated_at
+      FROM orders o JOIN items i ON i.id=o.item_id JOIN inquiries q ON q.id=i.inquiry_id
+      WHERE q.customer_phone=? ORDER BY o.updated_at DESC,o.id DESC`, phone);
+    const redact = customerPhoneRedactor(phone);
+    return orders.map(order => ({ ...redactPhoneFields(order, redact), events: customerTimeline(order.id, false, redact) }));
+  }
+
   function tracking(number, phone = null) {
     function lookup() {
       const order = db.get(`SELECT o.id,o.status,o.tracking,o.updated_at,q.customer_phone FROM orders o
@@ -1212,5 +1223,5 @@ export function createDomain(db, wecomEnabled) {
     });
   }
 
-  return { submit, review, reviewInquiry, reviewShipment, canReceiveNotice, viewableNoticeKinds, isWarehouseOnly, deleteQuotes, quoteDeletionLog, advance, addProductFile, receiveBatch, editProgressNote, addLogisticsInfo, addCustomerPhone, list, dashboard, personalPerformance, managementDashboard, detail, libraryDetail, photo, inquiryFile, productFile, tracking, customers, customerDetail, updateEmployee };
+  return { visible, submit, review, reviewInquiry, reviewShipment, canReceiveNotice, viewableNoticeKinds, isWarehouseOnly, deleteQuotes, quoteDeletionLog, advance, addProductFile, receiveBatch, editProgressNote, addLogisticsInfo, addCustomerPhone, list, dashboard, personalPerformance, managementDashboard, detail, libraryDetail, photo, inquiryFile, productFile, verifiedCustomerOrders, tracking, customers, customerDetail, updateEmployee };
 }

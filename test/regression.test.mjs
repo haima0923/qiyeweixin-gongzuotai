@@ -41,10 +41,14 @@ test('询价、附件、暂缓、整票报价、备案、成交、分批入仓�
   const customer = client();
   const phone = '13800000000';
   await customer('/api/customer/tracking', { tracking }, 401);
+  await customer('/api/customer/orders', undefined, 401);
   await customer('/api/customer/code', { phone });
   await customer('/api/customer/verify', { phone, code: '246810' });
   const result = await customer('/api/customer/tracking', { tracking });
   assert.equal(result.status, 'in_transit');
+  const own = await customer('/api/customer/orders?phone=13900000000');
+  assert.ok(own.some(o => o.tracking === 'BS-DEMO202611270001'));
+  assert.ok(own.every(o => !('customer_phone' in o) && o.tracking !== tracking));
   assert.ok(!('deal' in result));
   await customer('/api/dashboard', undefined, 401);
   await customer('/api/logout', { kind: 'customer' });

@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { createService, serviceEmployee } from './service.mjs';
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
@@ -31,6 +32,9 @@ if (demo && env.DEMO_APP_URL && !secureOrigin) throw new Error('线上测试环�
 process.umask(0o077);
 const dbPath = demo ? env.DEMO_DB_PATH || 'data/demo.sqlite' : env.DB_PATH || 'data/production.sqlite';
 const databasePath = dbPath === ':memory:' ? dbPath : resolve(root, dbPath);
+if (demo && databasePath !== ':memory:' && databasePath === resolve(root, env.DB_PATH || 'data/production.sqlite')) {
+  throw new Error('演示数据库与生产数据库不得共用路径');
+}
 const db = openStore(databasePath);
 const uploads = createUploadStore(databasePath === ':memory:' ? mkdtempSync(resolve(tmpdir(), 'barsan-uploads-')) : databasePath + '.files');
 if (demo) seedDemo(db);
@@ -38,6 +42,7 @@ const wecom = createWeCom(demo ? {} : env);
 const sms = createSms(demo ? {} : env);
 const domain = createDomain(db, wecom.enabled);
 const appKey = demo ? token() : env.APP_KEY;
+const service = createService({ db, domain, demo, env, appKey, appUrl, wecom, rate });
 const bootstrapAdmins = (env.WECOM_BOOTSTRAP_ADMINS || '').split(',').map(id => id.trim()).filter(Boolean);
 const duration = { employee: 8 * 3600, customer: 30 * 86400 };
 const demoIds = ['demo-admin', 'demo-sales', 'demo-quote', 'demo-executive', 'demo-warehouse', 'demo-sales-2'];
@@ -88,7 +93,7 @@ function session(req, kind) {
 function currentEmployee(req) {
   const id = session(req, 'employee');
   const employee = id && db.get('SELECT * FROM employees WHERE id = ? AND active = 1', id);
-  return employee ? employeeView(employee, roleSettings(db)) : null;
+  return employee ? serviceEmployee(employeeView(employee, roleSettings(db)), service.mode) : null;
 }
 function requireEmployee(req, permission) {
   const employee = currentEmployee(req);
@@ -324,7 +329,9 @@ async function oauth(req, res, url) {
     const state = sha256(token());
     const review = url.searchParams.get('review') || '';
     const item = url.searchParams.get('item') || '';
-    const next = /^\d{1,12}$/.test(review) ? 'review=' + review : /^\d{1,12}$/.test(item) ? 'item=' + item : '';
+    const client = url.searchParams.get('client') || '';
+    const next = /^\d{1,12}$/.test(review) ? 'review=' + review : /^\d{1,12}$/.test(item) ? 'item=' + item :
+      /^\d{1,12}$/.test(client) ? 'client=' + client : url.searchParams.get('toolbar') === '1' ? 'toolbar=1' : '';
     const signedState = state + (next ? '.' + next : '');
     db.run('INSERT INTO oauth_states (token,expires) VALUES (?,?)', sha256(signedState), Date.now() + 300000);
     setCookie(res, 'bs_oauth', signedState, 300);
@@ -349,7 +356,7 @@ async function oauth(req, res, url) {
     if (!employee.active) return redirect(res, '/?login=inactive');
     startSession(req, res, 'employee', id);
     const destination = /^\d{1,12}$/.test(next || '') ? 'item=' + next : next;
-    return redirect(res, destination ? '/?' + destination : '/');
+    return redirect(res, /^(?:(?:review|item|client)=\d{1,12}|toolbar=1)$/.test(destination || '') ? '/?' + destination : '/');
   } catch (error) {
     console.error('企微登录失败', error.message);
     return redirect(res, '/?login=failed');
@@ -456,6 +463,7 @@ async function api(req, res, url) {
   }
   if (path === '/api/customer/code' && method === 'POST') return issueCode(req, await body(req));
   if (path === '/api/customer/verify' && method === 'POST') return verifyCode(req, res, await body(req));
+  if (path === '/api/customer/orders' && method === 'GET') return domain.verifiedCustomerOrders(requireCustomer(req));
   if (path === '/api/customer/tracking' && method === 'POST') {
     const phone = requireCustomer(req);
     rate('tracking:' + ipAddress(req), 30, 60);
@@ -465,7 +473,16 @@ async function api(req, res, url) {
     assert(/^BS-[A-Z0-9]{12,32}$/.test(number), 400, '请输入有效的巴森物流单号');
     return domain.tracking(number, phone);
   }
-  if (path === '/api/dashboard' && method === 'GET') return domain.dashboard(requireEmployee(req));
+  if (path.startsWith('/api/service/')) {
+    return service.api(method, url, () => requireEmployee(req), () => body(req));
+  }
+  if (path === '/api/dashboard' && method === 'GET') {
+    const user = requireEmployee(req);
+    const dashboard = domain.dashboard(user);
+    try { dashboard.service = service.summary(user); }
+    catch { console.error('暂时无法加载跟进统计'); }
+    return dashboard;
+  }
   if (path === '/api/me/performance' && method === 'GET') return domain.personalPerformance(requireEmployee(req), url.searchParams);
   if (path === '/api/management/stats' && method === 'GET') return domain.managementDashboard(requireEmployee(req), url.searchParams);
   if (method === 'POST' && ['/api/employee/customers/search', '/api/employee/customers/detail'].includes(path)) {
@@ -488,7 +505,10 @@ async function api(req, res, url) {
   if (path === '/api/inquiries' && method === 'POST') {
     const employee = requireEmployee(req, 'createInquiry');
     const { input, photos, documents } = await inquiryBody(req, employee);
-    const result = domain.submit(requireEmployee(req, 'createInquiry'), input, photos, documents);
+    const actor = requireEmployee(req, 'createInquiry');
+    const link = input.service_client_id == null ? undefined :
+      inquiryId => service.clients.attachInquiry(actor, input.service_client_id, inquiryId);
+    const result = domain.submit(actor, input, photos, documents, link);
     for (const file of [...photos.flat(), ...documents]) req.uploads.delete(file.key);
     return result;
   }
@@ -522,21 +542,26 @@ async function api(req, res, url) {
   if (path === '/api/notifications' && method === 'GET') {
     const user = requireEmployee(req, 'readNotices');
     const kinds = domain.viewableNoticeKinds(user);
-    if (!kinds.length) return { unread: 0, items: [] };
+    let follow = { unread: 0, items: [] };
+    try { follow = service.notices.inbox(user); }
+    catch { console.error('暂时无法加载跟进提醒'); }
+    if (!kinds.length) return follow;
     const legacy = Object.entries(legacyNoticeKinds);
     const kindSql = `COALESCE(kind, CASE title ${legacy.map(() => 'WHEN ? THEN ?').join(' ')} ELSE 'general' END)`;
     const scope = ' AND ' + kindSql + ' IN (' + kinds.map(() => '?').join(',') + ')';
     const params = [user.id, ...legacy.flat(), ...kinds];
+    const items = db.all(`SELECT n.id,n.item_id,n.title,n.body,n.created_at,n.read_at,n.kind,i.inquiry_id,q.customer_phone
+      FROM notifications n JOIN items i ON i.id = n.item_id JOIN inquiries q ON q.id = i.inquiry_id
+      WHERE n.recipient = ?${scope} ORDER BY n.id DESC LIMIT 60`, ...params).map(noticeView);
     return {
-      unread: db.get('SELECT COUNT(*) AS total FROM notifications WHERE recipient = ? AND read_at IS NULL' + scope, ...params).total,
-      items: db.all(`SELECT n.id,n.item_id,n.title,n.body,n.created_at,n.read_at,n.kind,i.inquiry_id,q.customer_phone
-        FROM notifications n JOIN items i ON i.id = n.item_id JOIN inquiries q ON q.id = i.inquiry_id
-        WHERE n.recipient = ?${scope} ORDER BY n.id DESC LIMIT 60`, ...params).map(noticeView),
+      unread: follow.unread + db.get('SELECT COUNT(*) AS total FROM notifications WHERE recipient = ? AND read_at IS NULL' + scope, ...params).total,
+      items: [...follow.items,...items].sort((a,b) => b.created_at.localeCompare(a.created_at)).slice(0,60),
     };
   }
   if (path === '/api/notifications/read' && method === 'POST') {
     const user = requireEmployee(req, 'markNotices');
     db.run('UPDATE notifications SET read_at = ? WHERE recipient = ? AND read_at IS NULL', now(), user.id);
+    service.notices.markRead(user);
     return { ok: true };
   }
   if (path === '/api/employees' && method === 'GET') {
@@ -729,6 +754,13 @@ const server = createServer({ requestTimeout: 0 }, async (req, res) => {
 });
 
 server.setTimeout(120000);
+
+if (service.mode !== 'off') {
+  const remind = () => service.notices.tick().catch(() => console.error('跟进提醒暂时无法处理'));
+  remind();
+  setInterval(remind, 30000).unref();
+  setInterval(service.cleanup, 3600000).unref();
+}
 
 let sending = false;
 if (wecom.enabled) setInterval(async () => {

@@ -1,5 +1,7 @@
 const staff = ['ownInquiries', 'quoteLibrary', 'ownOrders', 'viewCargoPhotos', 'readNotices', 'markNotices', 'receiveWecomNotices', 'openCustomerLookup'];
 const sales = ['createInquiry', 'confirmOrder', 'advanceOrder', 'editProgressNote', 'addLogisticsInfo', 'addCustomerPhone'];
+const serviceOwn = ['serviceOwn', 'serviceEdit', 'serviceAI', 'serviceFollow', 'serviceNotice'];
+const serviceManagement = ['serviceAll', 'serviceAssign', 'serviceFollowAll', 'serviceStats'];
 const quoteActions = ['deferQuote', 'submitQuote'];
 const quote = ['quoteQueue', ...quoteActions];
 const warehouse = ['viewCargoPhotos', 'readNotices', 'markNotices', 'receiveWecomNotices', 'warehouseQueue', 'issueWarehouseReceipt', 'completeWarehouseIntake'];
@@ -20,6 +22,13 @@ export const permissionGroups = [
   }, toggle: { label: '进行报价处理', keys: quoteActions } },
   { label: '备案与统计', options: {
     quoteArchive: '查阅管理层备案', managementStats: '查看管理层数据面板',
+  } },
+  { label: '客服与跟进', options: {
+    serviceOwn: '查看本人客户台账', serviceAll: '查看全部客户台账',
+    serviceEdit: '新建及编辑本人客户、关联询价', serviceAssign: '分配及维护全员客户',
+    serviceAI: '使用 AI 接待及启用的客服知识', serviceKnowledge: '管理客服知识及版本',
+    serviceFollow: '管理本人客户的跟进', serviceFollowAll: '管理全员客户的跟进',
+    serviceNotice: '接收企微跟进提醒', serviceStats: '查看授权范围内的 AI 使用统计',
   } },
   { label: '客户管理', options: {
     openCustomerLookup: '打开客户查询', viewCustomerDetails: '查看客户详情',
@@ -47,11 +56,11 @@ export const permissionGroups = [
 
 const recommended = {
   staff,
-  sales: [...staff, ...sales],
-  quote: [...staff, ...sales, ...quote],
-  executive: [...staff, ...executive],
+  sales: [...staff, ...sales, ...serviceOwn],
+  quote: [...staff, ...sales, ...quote, ...serviceOwn],
+  executive: [...staff, ...executive, ...serviceManagement, 'serviceNotice'],
   warehouse,
-  admin: [...staff, 'managementStats', 'viewEmployees', 'importEmployees', 'editEmployeeName', ...adminOnly],
+  admin: [...staff, 'managementStats', 'viewEmployees', 'importEmployees', 'editEmployeeName', ...adminOnly, ...serviceOwn, ...serviceManagement, 'serviceKnowledge'],
 };
 const names = { staff: '普通员工', sales: '业务员', quote: '报价管理者', executive: '管理层', warehouse: '仓库管理员', admin: '超级管理员' };
 const permissionKeys = new Set(permissionGroups.flatMap(({ options }) => Object.keys(options)));
@@ -61,7 +70,7 @@ const unavailableFor = role => {
   if (role === 'admin') return [];
   if (role === 'warehouse') return [...permissionKeys].filter(key => !warehouse.includes(key) && key !== 'openCustomerLookup');
   const restricted = adminOnly.filter(key => key !== 'lookupHistory' || role !== 'executive');
-  if (!customerDetailsRoles.includes(role)) restricted.push('viewCustomerDetails');
+  if (!customerDetailsRoles.includes(role)) restricted.push('viewCustomerDetails', ...serviceManagement);
   return restricted;
 };
 

@@ -135,6 +135,19 @@ export function openStore(path) {
       db.exec('COMMIT');
     }
     db.exec('CREATE INDEX IF NOT EXISTS quotes_deleted_batch ON quotes(deleted_batch_id, id) WHERE deleted_batch_id IS NOT NULL');
+    const serviceSchema = readFileSync(new URL('./service.sql', import.meta.url), 'utf8');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.exec(serviceSchema);
+      if (db.prepare('PRAGMA user_version').get().user_version < 3) {
+        if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('客服模块迁移前后存在外键异常，请先检查备份');
+        db.exec('PRAGMA user_version = 3');
+      }
+      db.exec('COMMIT');
+    } catch (error) {
+      if (db.isTransaction) db.exec('ROLLBACK');
+      throw error;
+    }
   } catch (error) {
     db.close();
     throw error;
