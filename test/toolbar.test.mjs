@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import {createService} from '../server/service.mjs';
 import {createWeCom} from '../server/integrations.mjs';
 import {diagnose} from '../deploy/check-toolbar.mjs';
-import {currentContact} from '../public/service-toolbar.js';
+import {currentContact,sendConfirmedText} from '../public/service-toolbar.js';
 import {createServiceDesk} from '../public/service.js';
 
 // 无实际企微凭据、网络访问或客户数据。只模拟原生 JSBridge 和上游 API，执行随包 SDK 与项目模块。
@@ -18,13 +18,14 @@ test('单聊桌面版在本地加载随包企微 SDK，从入口环境到服务�
   const env={WECOM_CORP_ID:'test-corp',WECOM_AGENT_ID:'1234',WECOM_SECRET:'simulated',
     SERVICE_WECOM_TOOLBAR:'1',SERVICE_ACCESS:'admin'};
   let contact='wmExample001',entry='single_chat_tools',user=admin, grant=true, follow=true;
-  const native=[], calls=[],routes=[];
+  const native=[], calls=[],routes=[], deliveries=[];
   const bridge={invoke(method,params,callback){
     native.push(method);
+    if (method==='sendChatMessage') deliveries.push([params.msgtype,params.text,params.enterChat]);
     if(method==='agentConfig'){
       assert.equal(params.agentid,env.WECOM_AGENT_ID);
       assert.equal(params.corpid,env.WECOM_CORP_ID);
-      assert.deepEqual(params.jsApiList,['getContext','getCurExternalContact']);
+      assert.deepEqual(params.jsApiList,['getContext','getCurExternalContact','sendChatMessage']);
       assert.ok(params.signature && params.timestamp && params.nonceStr);
     }
     const response={err_msg:method+':ok'};
@@ -130,6 +131,11 @@ test('单聊桌面版在本地加载随包企微 SDK，从入口环境到服务�
   assert.equal(db.get('SELECT count(*) AS n FROM service_clients').n,1);
   assert.ok(!native.includes('sendChatMessage'));
   assert.equal(routes.filter(s=>s.endsWith('/bind')).length,1);
+  await assert.rejects(sendConfirmedText(api,second.proofKey,'不应发出',()=>true),/已变化/);
+  await assert.rejects(sendConfirmedText(api,contact,'不应发出',()=>false),/已变化/);
+  assert.equal(deliveries.length,0);
+  await sendConfirmedText(api,contact,'模拟环境中的已编辑内容',()=>true);
+  assert.deepEqual(deliveries,[['text',{content:'模拟环境中的已编辑内容'},true]]);
 });
 
 test('单聊资料优先用本人备注，忽略空白备注，企业全称优先于简称', async t => {

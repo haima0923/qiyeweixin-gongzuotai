@@ -27,7 +27,7 @@ export function createToolbar({ db, clients, wecom, env, appKey, appUrl }) {
       return await wecom.signature(signingUrl, input.kind === 'agent');
     } catch { throw new HttpError(502, '企微签名失败，请核对可信域名、出口 IP 和应用权限'); }
   }
-  async function verify(user, input, authorize) {
+  async function identify(user, input, authorize) {
     guard(user);
     const value = clean(input.userId, 128, '外部联系人');
     assert(input.entry === 'single_chat_tools' && /^[a-zA-Z0-9_-]{5,128}$/.test(value), 400, '请从客户单聊工具栏打开');
@@ -41,6 +41,10 @@ export function createToolbar({ db, clients, wecom, env, appKey, appUrl }) {
     guard(current);
     assert(user.id === current.id && contact, 403, '无法确认当前员工是该客户的跟进人');
     const hash = contactHash(appKey, corpId, value);
+    return { contact, hash, external: value, current };
+  }
+  async function verify(user, input, authorize) {
+    const { contact, hash, current } = await identify(user, input, authorize);
     const match = db.get('SELECT id FROM service_clients WHERE external_hash=?', hash);
     if (match) {
       clients.client(current, match.id);
@@ -94,5 +98,5 @@ export function createToolbar({ db, clients, wecom, env, appKey, appUrl }) {
     guard(user);
     return { corpId, agentId };
   }
-  return { enabled, sign, verify, bind, unbind, config };
+  return { enabled, sign, identify, verify, bind, unbind, config };
 }

@@ -59,6 +59,8 @@ const files = {
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   '/barsan-favicon.png': ['barsan-favicon.png', 'image/png'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/chat.css': ['chat.css','text/css; charset=utf-8'],
+  '/chat.js': ['chat.js','text/javascript; charset=utf-8'],
   '/service.css': ['service.css','text/css; charset=utf-8'],
   ...Object.fromEntries(['service','service-composer','service-toolbar','service-templates'].map(name =>
     ['/' + name + '.js', [name + '.js','text/javascript; charset=utf-8']])),
@@ -68,6 +70,8 @@ const files = {
 const publicFiles = new Map(Object.entries(files).map(([path, [name, type]]) => [
   path, { type, content: readFileSync(resolve(root, 'public', name)) },
 ]));
+
+const chatPage = { type:'text/html; charset=utf-8', content:readFileSync(resolve(root,'public','chat.html')) };
 
 function json(res, value, code = 200) {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -495,7 +499,7 @@ async function api(req, res, url) {
     return domain.tracking(number, phone);
   }
   if (path.startsWith('/api/service/')) {
-    return service.api(method, url, () => requireEmployee(req), () => body(req));
+    return service.api(method, url, () => requireEmployee(req), () => body(req), sha256(cookie(req,'bs_employee')));
   }
   if (path === '/api/dashboard' && method === 'GET') {
     const user = requireEmployee(req);
@@ -714,7 +718,7 @@ const server = createServer({ requestTimeout: 0 }, async (req, res) => {
       requireEmployee(req, 'openCustomerLookup');
       return redirect(res, '/customer');
     }
-    const file = publicFiles.get(url.pathname);
+    const file = url.pathname === '/' && url.searchParams.get('toolbar') === '1' ? chatPage : publicFiles.get(url.pathname);
     if (file && (req.method === 'GET' || req.method === 'HEAD')) {
       res.writeHead(200, { 'Content-Type': file.type });
       return res.end(req.method === 'HEAD' ? undefined : file.content);

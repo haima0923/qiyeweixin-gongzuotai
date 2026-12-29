@@ -5,6 +5,8 @@ import { createKnowledge } from './service-knowledge.mjs';
 import { aiConfig, createAssistant } from './service-ai.mjs';
 import { createServiceNotices } from './service-notices.mjs';
 import { createToolbar } from './service-toolbar.mjs';
+import { createChat } from './service-chat.mjs';
+import { createChatArchive } from './service-archive.mjs';
 import { seedServiceDemo } from './service-demo.mjs';
 
 export function serviceEmployee(user, mode) {
@@ -29,7 +31,7 @@ export function grantAdminPilot(db) {
   });
 }
 
-export function createService({ db, domain, demo, env, appKey, appUrl, wecom, rate, history }) {
+export function createService({ db, domain, demo, env, appKey, appUrl, wecom, rate, history, chatArchive, chatModel }) {
   const requested = demo ? (env.DEMO_SERVICE_ACCESS || 'team') : (env.SERVICE_ACCESS || 'admin');
   const mode = ['team','admin'].includes(requested) ? requested : 'off';
   if (!demo && mode === 'admin' && env.SERVICE_GRANT_ADMIN === '1') grantAdminPilot(db);
@@ -39,13 +41,15 @@ export function createService({ db, domain, demo, env, appKey, appUrl, wecom, ra
   const assistant = createAssistant({ db, clients, knowledge, appKey, history, config: aiConfig(env, demo) });
   const notices = createServiceNotices(db, wecom, demo ? {} : env, appUrl, scopeUser);
   const toolbar = createToolbar({ db, clients, wecom, env, appKey, appUrl });
+  const archive = chatArchive ?? (!demo && createChatArchive({ env, db }));
+  const chat = createChat({ toolbar, knowledge, archive, rate, appKey, config:aiConfig(env,demo), draft:chatModel });
   if (demo && mode !== 'off' && env.DEMO_SERVICE_SEED !== '0') seedServiceDemo(db, createClients(db, domain), knowledge);
   if (mode !== 'off') assistant.cleanup();
   function summary(user) {
     if (!canReadClients(user)) return;
     return clients.dashboard(user);
   }
-  async function api(method, url, authorize, read) {
+  async function api(method, url, authorize, read, session) {
     const path = url.pathname.slice('/api/service'.length);
     const q = url.searchParams;
     const get = method === 'GET', post = method === 'POST', put = method === 'PUT';
@@ -71,6 +75,7 @@ export function createService({ db, domain, demo, env, appKey, appUrl, wecom, ra
       const c = clients.client(user, positiveId(input.client_id));
       return { items: knowledge.match(user, input.question, c.products) };
     }
+    if (post && path.startsWith('/chat/')) return chat.call(path.slice(6), user, input, authorized, session);
     if (path.startsWith('/toolbar/')) {
       rate('service-toolbar:' + user.id, 45, 60);
       if (get && path === '/toolbar/config') return toolbar.config(user);
