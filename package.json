@@ -7,7 +7,8 @@
   },
   "scripts": {
     "dev": "node server/index.mjs --demo",
-    "start": "node server/index.mjs"
+    "start": "node server/index.mjs",
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "busboy": "1.6.0",
