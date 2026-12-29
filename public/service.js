@@ -317,10 +317,20 @@ export function createServiceDesk(ui) {
     if (toolbar?.error) return panel('企微单聊接待',`<div class="svc-pad" role="alert"><p>${esc(toolbar.error)}</p>
       <div class="svc-actions">${button('identify','重新识别','','primary','refresh')}${button('reset','手动选择客户')}</div></div>`);
     if (!toolbar?.proof) return empty('正在核对当前单聊客户…');
-    return panel('确认当前客户', `<div class="svc-pad"><p>单聊联系人尚未关联，请新建档案或选择本人的已有客户。</p>
-      ${form('contact',field('客户称呼','name',toolbar.name,80,'required') + field('公司','company',toolbar.company,160) +
-        '<div class="modal-actions"><button type="submit" class="button primary">新建并关联</button></div>')}
-      ${button('choose-contact','关联本人已有客户','','text','users')}</div>`);
+    const sources = { remark:'你的备注', nickname:'微信昵称', display:'对外名称', full:'企业全称', short:'企业简称' };
+    const entry = (key, title, limit, hint) => {
+      const value = toolbar[key];
+      const source = value ? sources[toolbar[key+'Source']] || '企微资料' : '企微未提供';
+      return input(`${title}<em>${esc(source)}</em>`,
+        `<input name="${key}" aria-label="${title}" dir="auto" maxlength="${limit}" value="${esc(value)}" placeholder="${hint}" ${key === 'name' ? 'required' : ''}>`);
+    };
+    return panel('确认当前客户', `<div class="svc-pad svc-contact-confirm">
+      <p role="status">${icon('check',17)}已识别当前单聊，尚未关联档案</p>
+      ${form('contact',entry('name','客户称呼',80,'请填写便于识别的称呼') + entry('company','公司（选填）',160,'可留空，稍后补充') +
+        '<button type="submit" class="button primary">新建并关联</button>', 'autocomplete="off"')}
+      ${button('choose-contact','关联本人已有客户','','secondary','users')}
+      <small>不会修改企微备注，也不会向客户发消息。</small></div>`,
+      button('identify','重新识别','','text','refresh'));
   }
   async function chooseContact(q = '') {
     const response = await api('/service/clients?' + new URLSearchParams({ q, owner: state.session.employee.id }));
@@ -537,6 +547,12 @@ export function createServiceDesk(ui) {
     await ui.refreshNotices().catch(() => {});
   }
 
+  app.addEventListener('input', event => {
+    const field = event.target;
+    if (field.form?.dataset.op === 'contact') {
+      field.closest('label').querySelector('em').hidden = field.value !== field.defaultValue;
+    }
+  });
   dialog.addEventListener('change', event => {
     const field = event.target;
     if (field.form?.dataset.op !== 'client' || field.name !== 'stage') return;

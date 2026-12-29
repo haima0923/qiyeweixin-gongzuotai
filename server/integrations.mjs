@@ -9,6 +9,30 @@ const request = async (url, options) => {
 export const sha256 = value => createHash('sha256').update(value).digest('hex');
 const hmac = (key, value) => createHmac('sha256', key).update(value);
 
+// 企微备注有时仅为空格或不可见字符。先逐项清理，避免空备注遮住下一项。
+function contactText(raw, limit) {
+  if (typeof raw !== 'string') return '';
+  const value = raw.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ')
+    .replace(/[\u200b\u202a-\u202e\u2066-\u2069\ufeff]/gu, '').trim()
+    .slice(0, limit).replace(/[\ud800-\udbff]$/, '').trimEnd();
+  // 保留阿拉伯语、组合文字和 emoji 内部的连接符。
+  return /[^\s\p{Default_Ignorable_Code_Point}\u2800]/u.test(value) ? value : '';
+}
+
+function contactProfile(profile, staff) {
+  const remark = contactText(staff.remark, 80);
+  const display = contactText(profile.name, 80);
+  const companyRemark = contactText(staff.remark_corp_name, 160);
+  const full = contactText(profile.corp_full_name, 160);
+  const short = contactText(profile.corp_name, 160);
+  return {
+    name: remark || display,
+    nameSource: remark ? 'remark' : display ? (profile.type === 1 ? 'nickname' : 'display') : '',
+    company: companyRemark || full || short,
+    companySource: companyRemark ? 'remark' : full ? 'full' : short ? 'short' : '',
+  };
+}
+
 export function createWeCom(config) {
   const { WECOM_CORP_ID: corpId, WECOM_AGENT_ID: agentId, WECOM_SECRET: secret } = config;
   const enabled = Boolean(corpId && agentId && secret);
@@ -81,8 +105,7 @@ export function createWeCom(config) {
         const data = await call('externalcontact/get', { external_userid: externalId, ...(cursor && { cursor }) });
         if (data.external_contact?.external_userid !== externalId) return null;
         const staff = data.follow_user?.find(r => r.userid === userId);
-        if (staff) return { name: String(staff.remark || data.external_contact.name || '').slice(0,80),
-          company: String(staff.remark_corp_name || data.external_contact.corp_name || '').slice(0,160) };
+        if (staff) return contactProfile(data.external_contact, staff);
         cursor = data.next_cursor;
         if (!cursor) break;
       }

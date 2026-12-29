@@ -104,6 +104,13 @@
 .svc-alert { color:#864a16; background:#fff4df; border-radius:8px; padding:10px 12px; font-size:.89rem; margin-top:10px; }
 .svc-panel > .svc-alert { margin:14px 16px 0; }
 .svc-pad { padding:16px 18px 18px; }
+.svc-contact-confirm { max-width:520px; margin:auto; }
+.svc-contact-confirm > p { display:flex; align-items:center; gap:6px; margin:2px 0 16px; color:var(--green-dark); font-size:.86rem; }
+.svc-contact-confirm .field span { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
+.svc-contact-confirm em { font-size:.8rem; font-style:normal; font-weight:400; color:var(--muted); }
+.svc-contact-confirm .button { width:100%; margin-top:10px; }
+.svc-contact-confirm .primary { margin-top:20px; }
+.svc-contact-confirm small { margin-top:14px; }
 .svc-pad > textarea { display:block; resize:vertical; min-height:92px; line-height:1.65; }
 .svc-language { display:flex; align-items:center; gap:8px; font-size:.84rem; color:var(--muted); }
 .svc-language select { min-height:36px; font-size:.88rem; width:auto; }

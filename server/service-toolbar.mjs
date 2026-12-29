@@ -50,7 +50,8 @@ export function createToolbar({ db, clients, wecom, env, appKey, appUrl }) {
     const proof = token();
     if (pending.size >= 500) pending.delete(pending.keys().next().value);
     pending.set(proof, { actor: user.id, hash, expires: Date.now() + 180000 });
-    return { proof, name: contact.name, company: contact.company };
+    return { proof, name: contact.name, company: contact.company,
+      nameSource: contact.nameSource, companySource: contact.companySource };
   }
   function bind(user, input) {
     guard(user);

@@ -73,6 +73,9 @@ test('单聊桌面版在本地加载随包企微 SDK，从入口环境到服务�
   user=admin;
   const first=await currentContact(api);
   assert.ok(first.proof && first.name==='客户甲' && first.proofKey===contact);
+  assert.equal(first.nameSource,'display');
+  assert.equal(first.company,'演练');
+  assert.equal(first.companySource,'short');
   const made=await api('/service/toolbar/bind',{proof:first.proof,action:'create',name:first.name,company:first.company});
   const known=await currentContact(api);
   assert.equal(known.client_id,made.id);
@@ -124,6 +127,39 @@ test('单聊桌面版在本地加载随包企微 SDK，从入口环境到服务�
   assert.equal(db.get('SELECT count(*) AS n FROM service_clients').n,1);
   assert.ok(!native.includes('sendChatMessage'));
   assert.equal(routes.filter(s=>s.endsWith('/bind')).length,1);
+});
+
+test('单聊资料优先用本人备注，忽略空白备注，企业全称优先于简称', async t => {
+  const wecom=createWeCom({WECOM_CORP_ID:'mock',WECOM_AGENT_ID:'123',WECOM_SECRET:'mock'});
+  const id='wmExample001';
+  const external_contact={external_userid:id,type:2,name:'  外部联系人  ',corp_full_name:'示例有限公司',corp_name:'示例'};
+  const staff={userid:'tester',remark:' 自己的备注 ',remark_corp_name:' 自己的公司备注 ',
+    description:'内部笔记',remark_mobiles:['123456789']};
+  t.mock.method(globalThis,'fetch',async url=>{
+    if(url.pathname.endsWith('/gettoken')) return Response.json({access_token:'sim'});
+    assert.equal(url.pathname,'/cgi-bin/externalcontact/get');
+    return Response.json({errcode:0,external_contact,follow_user:[
+      {userid:'other',remark:'他人备注',remark_corp_name:'他人公司'},staff]});
+  });
+  const read=()=>wecom.contactFor(staff.userid,id);
+  assert.deepEqual(await read(),{name:'自己的备注',company:'自己的公司备注',nameSource:'remark',companySource:'remark'});
+  staff.remark=' ';
+  staff.remark_corp_name=' \u200b\uFEFF　';
+  assert.deepEqual(await read(),{name:'外部联系人',company:'示例有限公司',nameSource:'display',companySource:'full'});
+  external_contact.corp_full_name='\n';
+  staff.remark='\u200f\u200d\u2800\u3164';
+  assert.deepEqual(await read(),{name:'外部联系人',company:'示例',nameSource:'display',companySource:'short'});
+  external_contact.type=1;
+  external_contact.corp_name='';
+  external_contact.name='  مرحبا 👩‍💼  ';
+  assert.deepEqual(await read(),{name:'مرحبا 👩‍💼',company:'',nameSource:'nickname',companySource:''});
+  external_contact.name=' ';
+  assert.deepEqual(await read(),{name:'',company:'',nameSource:'',companySource:''});
+  external_contact.name='x'.repeat(79)+'🚚';
+  assert.equal((await read()).name,'x'.repeat(79));
+  external_contact.name='A';
+  assert.equal((await read()).name,'A');
+  assert.equal(await wecom.contactFor('stranger',id),null);
 });
 
 const pilot = {
