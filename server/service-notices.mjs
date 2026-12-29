@@ -1,3 +1,4 @@
+import { assert, HttpError } from './domain.mjs';
 import { employeeView, hasPermission as has, roleSettings } from './permissions.mjs';
 import { canReadClient, staffById } from './service-clients.mjs';
 
@@ -25,6 +26,18 @@ export function createServiceNotices(db, wecom, env, appUrl, scopeUser = user =>
       : task.owner === user.id && (kind === 'due' || overdue));
   const deliver = user => enabled && has(user, 'serviceNotice') && has(user, 'receiveWecomNotices');
 
+  const canTest = user => Boolean(user?.active && user.roles.includes('admin') && deliver(user) &&
+    (has(user,'serviceAll') || has(user,'serviceOwn')));
+  async function testSelf(user, input, rate) {
+    assert(canTest(user), 403, '当前账号未开放企微跟进提醒测试');
+    assert(input.confirm === true, 400, '请确认仅给本人发送一条测试提醒');
+    rate('service-notice-test:' + user.id, 1, 1800);
+    try {
+      await wecom.send(user.id, { kind:'service_test',title:'跟进提醒测试',
+        body:'这是你在巴森报价系统中发起的测试，无需处理。点击可回到 AI 接待。' }, appUrl);
+      return { accepted:true };
+    } catch { throw new HttpError(502, '企微暂未确认受理，请检查应用可见范围和接口配置。系统不会自动重发测试消息'); }
+  }
   function schedule(at = Date.now()) {
     const time = new Date(at).toISOString();
     const settings = roleSettings(db);
@@ -41,15 +54,29 @@ export function createServiceNotices(db, wecom, env, appUrl, scopeUser = user =>
       function enqueue(task, id, kind) {
         const user = person(id);
         if (!allowed(user, task, kind) || (!has(user, 'readNotices') && !deliver(user))) return;
-        count += db.run(`INSERT OR IGNORE INTO service_notices (task_id,recipient,due_at,kind,created_at,delivery)
-          VALUES(?,?,?,?,?,?)`, task.id, id, task.due_at, kind, time, deliver(user) ? 'queued' : 'disabled').changes;
+        const delivery = deliver(user) ? 'queued' : 'disabled';
+        const existing = db.get(`SELECT id,delivery,attempts FROM service_notices
+          WHERE task_id=? AND due_at=? AND recipient=? AND kind=?`, task.id, task.due_at, id, kind);
+        if (!existing) {
+          count += db.run(`INSERT INTO service_notices (task_id,recipient,due_at,kind,created_at,delivery)
+            VALUES(?,?,?,?,?,?)`, task.id, id, task.due_at, kind, time, delivery).changes;
+        } else if (existing.delivery === 'cancelled' && !existing.attempts) {
+          // 计划改期后再改回原时间，只恢复从未尝试发送的提醒。
+          count += db.run(`UPDATE service_notices SET delivery=?,created_at=?,read_at=NULL,retry_at=0
+            WHERE id=?`, delivery, time, existing.id).changes;
+        }
       }
       const rows = db.all(`SELECT t.id,t.owner,t.due_at FROM service_tasks t
         WHERE t.status='pending' AND t.due_at<=? ORDER BY t.due_at,t.id`, time);
       for (const task of rows) {
         const age = at - Date.parse(task.due_at);
         // 停机恢复时只入队当前应发送的一条，避免一次补发多份提醒。
-        enqueue(task, task.owner, overdue && age >= overdue ? 'overdue' : 'due');
+        const late = overdue && age >= overdue;
+        if (late) {
+          db.run(`UPDATE service_notices SET delivery='cancelled',read_at=COALESCE(read_at,?)
+            WHERE task_id=? AND recipient=? AND kind='due' AND delivery='queued'`, time,task.id,task.owner);
+        }
+        enqueue(task, task.owner, late ? 'overdue' : 'due');
         if (escalate && age >= escalate) for (const id of supervisors) enqueue(task, id, 'supervisor');
       }
       return count;
@@ -70,6 +97,7 @@ export function createServiceNotices(db, wecom, env, appUrl, scopeUser = user =>
     return { items, unread };
   }
   function markRead(user) {
+    if (!has(user,'serviceOwn') && !has(user,'serviceAll')) return;
     db.run('UPDATE service_notices SET read_at=? WHERE recipient=? AND read_at IS NULL', new Date().toISOString(), user.id);
   }
 
@@ -113,5 +141,5 @@ export function createServiceNotices(db, wecom, env, appUrl, scopeUser = user =>
     schedule();
     await flush();
   }
-  return { enabled, schedule, flush, tick, inbox, markRead };
+  return { enabled, schedule, flush, tick, inbox, markRead, canTest, testSelf };
 }

@@ -104,7 +104,8 @@ export function createWeCom(config) {
       const isReview = notice.kind === 'inquiry_received';
       const followup = notice.kind === 'service_followup';
       if (followup && (!Number.isSafeInteger(notice.client_id) || notice.client_id <= 0)) throw new Error('无效的客户记录编号');
-      const target = followup ? 'client=' + notice.client_id : isReview ? 'review=' + notice.inquiry_id : 'item=' + notice.item_id;
+      const test = notice.kind === 'service_test';
+      const target = test ? 'assistant=1' : followup ? 'client=' + notice.client_id : isReview ? 'review=' + notice.inquiry_id : 'item=' + notice.item_id;
       const result = await call('message/send', {}, {
         touser: recipient,
         msgtype: 'textcard',
@@ -113,7 +114,7 @@ export function createWeCom(config) {
           title: notice.title,
           description: notice.body.replace(/[<>&]/g, ''),
           url: appUrl + '/?' + target,
-          btntxt: followup ? '去跟进' : isReview ? '去报价' : '查看详情',
+          btntxt: test ? '查看接待' : followup ? '去跟进' : isReview ? '去报价' : '查看详情',
         },
         enable_duplicate_check: 1,
         duplicate_check_interval: 1800,

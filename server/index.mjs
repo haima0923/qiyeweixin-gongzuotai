@@ -37,7 +37,13 @@ if (demo && databasePath !== ':memory:' && databasePath === resolve(root, env.DB
 }
 const db = openStore(databasePath);
 const uploads = createUploadStore(databasePath === ':memory:' ? mkdtempSync(resolve(tmpdir(), 'barsan-uploads-')) : databasePath + '.files');
-if (demo) seedDemo(db);
+if (demo) {
+  if (db.get("SELECT 1 FROM employees WHERE id NOT LIKE 'demo-%' LIMIT 1") &&
+      !db.get("SELECT 1 FROM employees WHERE id='demo-admin' LIMIT 1")) {
+    throw new Error('检测到非演示员工，已停止启动演示环境');
+  }
+  seedDemo(db);
+}
 const wecom = createWeCom(demo ? {} : env);
 const sms = createSms(demo ? {} : env);
 const domain = createDomain(db, wecom.enabled);
@@ -53,6 +59,10 @@ const files = {
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   '/barsan-favicon.png': ['barsan-favicon.png', 'image/png'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/service.css': ['service.css','text/css; charset=utf-8'],
+  ...Object.fromEntries(['service','service-composer','service-toolbar','service-templates'].map(name =>
+    ['/' + name + '.js', [name + '.js','text/javascript; charset=utf-8']])),
+  '/wecom-sdk.js': ['../node_modules/@wecom/jssdk/dist/wecom.prod.js','text/javascript; charset=utf-8'],
   '/cargo-paste.js': ['cargo-paste.js', 'text/javascript; charset=utf-8'],
 };
 const publicFiles = new Map(Object.entries(files).map(([path, [name, type]]) => [
@@ -331,7 +341,8 @@ async function oauth(req, res, url) {
     const item = url.searchParams.get('item') || '';
     const client = url.searchParams.get('client') || '';
     const next = /^\d{1,12}$/.test(review) ? 'review=' + review : /^\d{1,12}$/.test(item) ? 'item=' + item :
-      /^\d{1,12}$/.test(client) ? 'client=' + client : url.searchParams.get('toolbar') === '1' ? 'toolbar=1' : '';
+      /^\d{1,12}$/.test(client) ? 'client=' + client : url.searchParams.get('toolbar') === '1' ? 'toolbar=1' :
+      url.searchParams.get('assistant') === '1' ? 'assistant=1' : '';
     const signedState = state + (next ? '.' + next : '');
     db.run('INSERT INTO oauth_states (token,expires) VALUES (?,?)', sha256(signedState), Date.now() + 300000);
     setCookie(res, 'bs_oauth', signedState, 300);
@@ -356,7 +367,7 @@ async function oauth(req, res, url) {
     if (!employee.active) return redirect(res, '/?login=inactive');
     startSession(req, res, 'employee', id);
     const destination = /^\d{1,12}$/.test(next || '') ? 'item=' + next : next;
-    return redirect(res, /^(?:(?:review|item|client)=\d{1,12}|toolbar=1)$/.test(destination || '') ? '/?' + destination : '/');
+    return redirect(res, /^(?:(?:review|item|client)=\d{1,12}|(?:toolbar|assistant)=1)$/.test(destination || '') ? '/?' + destination : '/');
   } catch (error) {
     console.error('企微登录失败', error.message);
     return redirect(res, '/?login=failed');
@@ -437,7 +448,9 @@ async function api(req, res, url) {
   const method = req.method;
   if (method === 'POST' || method === 'PUT') assert(req.headers.origin === appUrl, 403, '请求来源无效');
   if (method === 'GET' && path === '/api/session') {
-    return { employee: currentEmployee(req), demo, wecom: wecom.enabled,
+    const employee = currentEmployee(req);
+    return { employee, demo, wecom: wecom.enabled,
+      serviceMode: employee?.permissions.some(key => key.startsWith('service')) ? service.mode : undefined,
       sms: demo || sms.enabled, categories: Object.keys(categories) };
   }
   if (method === 'GET' && path === '/api/customer/session') {
@@ -759,7 +772,9 @@ if (service.mode !== 'off') {
   const remind = () => service.notices.tick().catch(() => console.error('跟进提醒暂时无法处理'));
   remind();
   setInterval(remind, 30000).unref();
-  setInterval(service.cleanup, 3600000).unref();
+  setInterval(() => {
+    try { service.cleanup(); } catch { console.error('客服临时记录暂时无法清理'); }
+  }, 3600000).unref();
 }
 
 let sending = false;

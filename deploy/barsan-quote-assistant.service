@@ -1,0 +1,36 @@
+[Unit]
+Description=Barsan quotation assistant (local inference only)
+After=network.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=simple
+DynamicUser=yes
+User=barsan-ai
+WorkingDirectory=/opt/barsan-quote-assistant
+EnvironmentFile=/etc/barsan-quote-assistant/runner.env
+ExecStart=/opt/barsan-quote-assistant/runner/llama-server --model /opt/barsan-quote-assistant/model.gguf --alias local-qwen --host 127.0.0.1 --port 18436 --no-ui --no-slots --cors-origins localhost --threads 3 --threads-batch 3 --parallel 1 --ctx-size 8192 --cache-prompt --cache-ram 0 --reasoning off --sleep-idle-seconds 600 --log-disable
+Restart=on-failure
+RestartSec=10
+LimitCORE=0
+MemoryHigh=3800M
+MemoryMax=4300M
+CPUQuota=250%
+Nice=10
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

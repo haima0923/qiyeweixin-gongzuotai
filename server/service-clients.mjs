@@ -52,14 +52,14 @@ const clientScope = user => {
   assert(canReadClients(user), 403, '当前员工没有客户台账权限');
   return has(user, 'serviceAll') ? ['1=1', []] : ['c.owner=?', [user.id]];
 };
-function ownerOptions(db, user, eligibleOnly = false) {
+function ownerOptions(db, user, scopeUser, eligibleOnly = false) {
   if (!has(user, 'serviceAll') && !has(user, 'serviceAssign')) return [{ id: user.id, name: user.name }];
   const settings = roleSettings(db);
   return db.all(`SELECT * FROM employees e WHERE active=1 OR EXISTS
     (SELECT 1 FROM service_clients c WHERE c.owner=e.id) ORDER BY COALESCE(display_name,name),id`)
-    .map(row => employeeView(row, settings))
+    .map(row => scopeUser(employeeView(row, settings)))
     .filter(person => eligibleOnly ? person.active && canReadClient(person, { owner: person.id }) :
-      canReadClients(person) || !person.active)
+      canReadClients(person))
     .map(({ id, name, active }) => ({ id, name: name + (active ? '' : '（停用）') }));
 }
 function readProfile(input, current = {}) {
@@ -76,7 +76,7 @@ function readProfile(input, current = {}) {
   };
 }
 
-export function createClients(db, domain) {
+export function createClients(db, domain, scopeUser = user => user) {
   function client(user, id, mode = 'read') {
     const row = db.get(clientDetail + ' WHERE c.id=?', positiveId(id));
     assert(row && canReadClient(user, row), 404, '未找到可访问的客户');
@@ -107,8 +107,8 @@ export function createClients(db, domain) {
     const page = Math.min(pageOf(query), Math.max(1, Math.ceil(total / limit)));
     const items = db.all(`SELECT * ${from} ORDER BY next_due_at IS NULL, next_due_at, updated_at DESC, id DESC LIMIT ? OFFSET ?`,
       ...params, limit, (page - 1) * limit);
-    return { items, total, page, limit, owners: ownerOptions(db, user),
-      assignable: has(user, 'serviceAssign') ? ownerOptions(db, user, true) : [] };
+    return { items, total, page, limit, owners: ownerOptions(db, user, scopeUser),
+      assignable: has(user, 'serviceAssign') ? ownerOptions(db, user, scopeUser, true) : [] };
   }
 
   function ownerOf(user, input, fallback) {
@@ -116,7 +116,7 @@ export function createClients(db, domain) {
     if (owner === fallback) return owner;
     requireRight(user, 'serviceAssign');
     requireRight(user, 'serviceAll');
-    const person = staffById(db, clean(owner, 128, '负责人'));
+    const person = scopeUser(staffById(db, clean(owner, 128, '负责人')));
     assert(person && canReadClient(person, { owner }), 400, '请选择可访问客户台账的在职员工');
     return owner;
   }
@@ -144,7 +144,7 @@ export function createClients(db, domain) {
       const row = client(user, id, 'edit');
       requireRevision(row, input.revision);
       const v = readProfile(input, row);
-      assert(row.stage !== 'won' || v.stage !== 'lost', 409, '已有关联订单，请先核对成交记录');
+      assert(row.stage !== 'won' || input.stage !== 'lost', 409, '已有关联订单，请先核对成交记录');
       const owner = ownerOf(user, input, row.owner);
       const time = now();
       if (owner !== row.owner) {
@@ -164,9 +164,9 @@ export function createClients(db, domain) {
   }
 
   function cancelNotices(clientId) {
-    db.run(`UPDATE service_notices SET delivery='cancelled',read_at=COALESCE(read_at,?)
-      WHERE task_id IN (SELECT id FROM service_tasks WHERE client_id=? AND status='pending')
-      AND delivery NOT IN ('sent','failed')`, now(), clientId);
+    db.run(`UPDATE service_notices SET read_at=COALESCE(read_at,?),
+      delivery=CASE WHEN delivery IN ('sent','failed') THEN delivery ELSE 'cancelled' END
+      WHERE task_id IN (SELECT id FROM service_tasks WHERE client_id=? AND status='pending')`, now(), clientId);
   }
 
   function task(user, clientId, input, id = null) {
@@ -311,7 +311,7 @@ export function createClients(db, domain) {
     const notes = canReadClient(user, c) ? db.all(`SELECT n.question,n.reply,n.created_at,COALESCE(e.display_name,e.name) AS actor_name
       FROM service_notes n JOIN employees e ON e.id=n.actor WHERE n.client_id=? ORDER BY n.id DESC LIMIT 10`, id) : [];
     return { client: c, items, tasks, events, notes, edit: canEditClient(user, c), follow: canFollow(user, c),
-      assignable: has(user, 'serviceAssign') ? ownerOptions(db, user, true) : [] };
+      assignable: has(user, 'serviceAssign') ? ownerOptions(db, user, scopeUser, true) : [] };
   }
 
   function dashboard(user, focus = 'pending', page = 1) {
@@ -332,7 +332,9 @@ export function createClients(db, domain) {
     const limit = 12;
     const total = focus === 'today' || focus === 'overdue' ? counts[focus] : counts.pending;
     page = Math.min(page, Math.max(1, Math.ceil(total / limit)));
-    const tasks = db.all(`SELECT t.id,t.note,t.due_at,t.client_id,t.revision,c.name,c.company,c.owner,COALESCE(e.display_name,e.name) AS owner_name
+    const tasks = db.all(`SELECT t.id,t.note,t.due_at,t.client_id,t.revision,c.name,c.company,c.owner,COALESCE(e.display_name,e.name) AS owner_name,
+      (SELECT n.delivery FROM service_notices n WHERE n.task_id=t.id AND n.recipient=t.owner
+        AND n.kind IN ('due','overdue') AND n.due_at=t.due_at AND n.delivery<>'cancelled' ORDER BY n.id DESC LIMIT 1) AS delivery
       ${queue} ${filter} ORDER BY t.due_at,t.id LIMIT ? OFFSET ?`, ...values, ...bounds, limit, (page - 1) * limit)
       .map(t => ({ ...t, follow: canFollow(user, t) }));
     const base = ` FROM service_clients c JOIN service_inquiries si ON si.client_id=c.id
@@ -344,11 +346,16 @@ export function createClients(db, domain) {
       WHERE ${scope} AND ${orderWhere} GROUP BY d.currency ORDER BY d.currency`, ...values, ...orderValues);
     const allQuotes = has(user, 'allInquiries') || has(user, 'quoteArchive') ||
       (has(user, 'quoteQueue') && has(user, 'submitQuote'));
-    const quotes = db.all(`SELECT p.archived_at,p.price_minor,p.price_unit,p.currency,i.unit,i.id,i.product,c.name,c.id AS client_id,
+    const quotes = db.all(`SELECT p.archived_at,p.price_minor,p.price_unit,p.currency,i.unit,i.id,i.product,q.customer_phone,
+      json_extract(raw.fields, '$.customer_phone') AS original_customer_phone,c.name,c.id AS client_id,
       CASE WHEN EXISTS (SELECT 1 FROM shipment_quote_members m WHERE m.quote_item_id=i.id) THEN i.id END AS shipment_quote_id
       ${base} JOIN quotes p ON p.item_id=i.id AND p.deleted_batch_id IS NULL
+      LEFT JOIN item_cargo_text raw ON raw.item_id=i.id
       WHERE ${scope} AND ( ? OR (q.owner=? AND ?)) ORDER BY p.archived_at DESC,p.id DESC LIMIT 6`,
-      ...values, Number(allQuotes), user.id, Number(has(user, 'ownInquiries')));
+      ...values, Number(allQuotes), user.id, Number(has(user, 'ownInquiries')))
+      .map(({ customer_phone, original_customer_phone, ...q }) => ({
+        ...q, product: customerPhoneRedactor(customer_phone, original_customer_phone)(q.product),
+      }));
     const ai = has(user, 'serviceStats') ? db.get(`SELECT count(*) AS requests,
       count(*) FILTER (WHERE s.status='ok') AS generated, count(*) FILTER (WHERE s.status='failed') AS failed,
       count(s.adopted_at) AS adopted, count(s.ignored_at) AS ignored,

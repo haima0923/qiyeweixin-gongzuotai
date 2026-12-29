@@ -1,4 +1,9 @@
 -- 员工接待档案。手机号仅作联系资料，不参与客户登录，也不会触发自动合并。
+CREATE TABLE IF NOT EXISTS service_migrations (
+  name TEXT PRIMARY KEY,
+  applied_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS service_clients (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   owner TEXT NOT NULL REFERENCES employees(id),

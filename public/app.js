@@ -1,3 +1,4 @@
+import { createServiceDesk } from './service.js';
 import { parseCargoPaste } from './cargo-paste.js';
 
 const app = document.querySelector('#app');
@@ -7,8 +8,12 @@ const customerPortal = location.pathname === '/customer';
 const requestParams = new URLSearchParams(location.search);
 const reviewLink = requestParams.get('review');
 const detailLink = requestParams.get('item');
+const clientLink = requestParams.get('client');
+const toolbarLink = requestParams.get('toolbar') === '1';
+const assistantLink = requestParams.get('assistant') === '1';
 const validId = value => /^\d{1,12}$/.test(value || '');
-const oauthUrl = '/auth/wecom' + (validId(reviewLink) ? '?review=' + reviewLink : validId(detailLink) ? '?item=' + detailLink : '');
+const oauthUrl = '/auth/wecom' + (validId(reviewLink) ? '?review=' + reviewLink : validId(detailLink) ? '?item=' + detailLink :
+  validId(clientLink) ? '?client=' + clientLink : toolbarLink ? '?toolbar=1' : assistantLink ? '?assistant=1' : '');
 const touchDevice = matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad/i.test(navigator.userAgent);
 const demoPeople = { 'demo-admin': '周宁 · 综合管理', 'demo-sales': '林晓 · 业务员', 'demo-quote': '陈宇 · 报价管理', 'demo-executive': '王宁 · 管理层', 'demo-warehouse': '李仓 · 仓库管理员', 'demo-sales-2': '赵敏 · 业务员' };
 const labels = { sales: '业务员', quote: '报价管理者', executive: '管理层', warehouse: '仓库管理员', admin: '超级管理员' };
@@ -35,6 +40,8 @@ const isInquiryPage = () => !customerPortal && location.hash === inquiryHash;
 const canStartInquiry = () => can('createInquiry');
 
 const icons = {
+  assistant: '<path d="M19 12v5a2 2 0 0 1-2 2H9l-5 3V7a2 2 0 0 1 2-2h6"/><path d="m18 2 1.5 3.5L23 7l-3.5 1.5L18 12l-1.5-3.5L13 7l3.5-1.5zM8 11h3m-3 4h7"/>',
+  book: '<path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1Zm0 0v14M6 9l3 .5M6 13l3 .5M18 9l-3 .5M18 13l-3 .5"/>',
   promotion: '<path d="m3 11 17-6v14L3 15zm0 0v4m4 1 2 5h3l-1-4M20 10l2-1m-2 5 2 1"/>',
   dashboard: '<rect x="3" y="3" width="7" height="8" rx="1.3"/><rect x="14" y="3" width="7" height="5" rx="1.3"/><rect x="3" y="15" width="7" height="6" rx="1.3"/><rect x="14" y="12" width="7" height="9" rx="1.3"/>',
   file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zm0 0v6h6M8 13h8m-8 4h6"/>',
@@ -129,13 +136,17 @@ const nav = {
   deals: ['已成交', 'box', 'ownOrders', 'allOrders'],
   archive: ['管理层备案', 'archive', 'quoteArchive'],
   management: ['数据面板', 'activity', 'managementStats'],
+  clients: ['客户跟进', 'users', 'serviceOwn', 'serviceAll'],
+  assistant: ['AI 接待', 'assistant', 'serviceAI'],
+  knowledge: ['客服知识库', 'book', 'serviceKnowledge','serviceAI'],
+  followups: ['跟进待办', 'calendar','serviceOwn','serviceAll'],
   customers: ['客户详情', 'users', 'viewCustomerDetails'],
   employees: ['员工权限', 'users', 'viewEmployees', 'importEmployees'],
   policies: ['岗位权限', 'shield', 'configureRoles'],
   banner: ['活动横幅', 'promotion', 'manageBanner'],
   notices: ['消息中心', 'bell', 'readNotices'],
 };
-const pageAllowed = page => Boolean(Object.hasOwn(nav, page) && (page === 'performance'
+const pageAllowed = page => Boolean(Object.hasOwn(nav, page) && (page !== 'assistant' || can('serviceOwn') || can('serviceAll')) && (page === 'performance'
   ? !warehouseAccount() && nav[page].slice(2).every(can)
   : nav[page].length === 2 || nav[page].slice(2).some(can)));
 const canProcessQuote = () => can('deferQuote') || can('submitQuote');
@@ -149,9 +160,10 @@ const warehouseAccount = () => {
 const orderPages = new Set(['orders', 'deals', 'warehouse']);
 const workbenchGroups = [
   { title: '询价与报价', pages: ['inquiry', 'mine', 'queue', 'library', 'managed', 'performance'] },
+  { title: '客服与跟进', pages: ['assistant', 'clients', 'followups', 'knowledge'] },
   { title: '订单与管理', pages: ['orders', 'warehouse', 'archive', 'management', 'employees', 'policies', 'banner', 'customer', 'customers'] },
 ];
-const appColors = { mine: 'jade', queue: 'sand', library: 'blue', managed: 'aqua', performance: 'aqua', orders: 'lilac', warehouse: 'sand', archive: 'blue', management: 'aqua', employees: 'jade', policies: 'lilac', banner: 'sand', customer: 'aqua', customers: 'blue' };
+const appColors = { assistant: 'jade', clients: 'blue', followups: 'sand', knowledge: 'lilac', mine: 'jade', queue: 'sand', library: 'blue', managed: 'aqua', performance: 'aqua', orders: 'lilac', warehouse: 'sand', archive: 'blue', management: 'aqua', employees: 'jade', policies: 'lilac', banner: 'sand', customer: 'aqua', customers: 'blue' };
 
 const brandMark = '<img class="brand-mark" src="/barsan-favicon.png" width="40" height="40" alt="">';
 
@@ -267,7 +279,7 @@ function dashboard() {
     <nav class="mobile-apps" aria-label="工作台应用">${appGroups()}</nav>
     ${targets.length ? `<section class="stats-grid" aria-label="业务统计">
       ${targets.map(target => dashboardStatCard(target, stats)).join('')}
-    </section>` : ''}`;
+    </section>` : ''}${desk.summary(state.dashboard?.service)}`;
 }
 
 const managementPeriods = { month: '近一月', week: '近一周', today: '今日', custom: '自定义时间' };
@@ -633,7 +645,7 @@ function policiesPage() {
   if (!state.policies) return head;
   const { groups, roles } = state.policies;
   const role = roles.find(row => row.id === state.policyRole) || roles.find(row => row.id === 'sales');
-  return `${head}<section class="panel settings-panel">
+  return `${head}${pilotNote()}<section class="panel settings-panel">
     ${input('选择岗位', `<select data-policy-role>${options(Object.fromEntries(roles.map(row => [row.id, row.name])), role.id)}</select>`)}
     <form data-form="policy" data-role="${role.id}" data-revision="${role.revision}">
       <div class="permissions-grid">${groups.map(group => permissionGroup(group, role)).join('')}</div>
@@ -735,7 +747,7 @@ function customerLookupSection(rows, title) {
 function noticesPage() {
   const { unread, items } = state.notices;
   return `${pageHead('消息中心', warehouseAccount() ? '查看待开入仓单的通知。' : '查看已返回的报价、暂缓说明和备案提醒。', unread && can('markNotices') ? action('mark-read', '全部标为已读', 'check') : '')}
-    <section class="panel notice-panel">${items.length ? items.map(notice => `<button type="button" class="notice-row" data-action="${notice.kind === 'inquiry_received' ? 'review-inquiry' : 'detail'}" data-id="${notice.kind === 'inquiry_received' ? notice.inquiry_id : notice.item_id}"><span class="tile-icon ${notice.read_at ? 'blue' : 'jade'}">${icon('bell', 19)}</span><span><strong>${esc(notice.title)}${notice.read_at ? '' : '<i class="unread-mark"></i>'}</strong><span>${esc(notice.body)}</span></span><time>${moment(notice.created_at, true)}</time></button>`).join('') : '<div class="empty">暂无消息</div>'}</section>`;
+    <section class="panel notice-panel">${items.length ? items.map(notice => `<button type="button" class="notice-row" data-action="${notice.kind === 'service_followup' ? 'service' : notice.kind === 'inquiry_received' ? 'review-inquiry' : 'detail'}" data-op="profile" data-ref="${notice.client_id || ''}" data-id="${notice.kind === 'inquiry_received' ? notice.inquiry_id : notice.item_id}"><span class="tile-icon ${notice.read_at ? 'blue' : 'jade'}">${icon('bell', 19)}</span><span><strong>${esc(notice.title)}${notice.read_at ? '' : '<i class="unread-mark"></i>'}</strong><span>${esc(notice.body)}</span></span><time>${moment(notice.created_at, true)}</time></button>`).join('') : '<div class="empty">暂无消息</div>'}</section>`;
 }
 
 function options(values, selected) {
@@ -753,7 +765,7 @@ function render() {
     history.replaceState(null, '', location.pathname + location.search);
   }
   const pages = { dashboard, performance: performancePage, management: managementPage, customers: customerDirectoryPage, employees: employeePage, policies: policiesPage, banner: bannerPage, notices: noticesPage };
-  const content = (pages[state.page] || recordPage)();
+  const content = desk.hasPage(state.page) ? desk.page() : (pages[state.page] || recordPage)();
   app.innerHTML = shell(content);
   if (state.page === 'policies') syncPermissionToggle(app.querySelector('[data-form="policy"]'));
   syncQuoteSelection();
@@ -777,6 +789,10 @@ async function loadPage() {
     const value = await api('/dashboard');
     if (sequence !== loadSequence) return;
     state.dashboard = value;
+  } else if (desk.hasPage(page)) {
+    const value = await desk.load().catch(error => ({ error:error.message }));
+    if (sequence !== loadSequence) return;
+    state.result = value;
   } else if (page === 'performance') {
     const params = new URLSearchParams({ ...state.performance, page: state.pageNumber });
     const value = await api('/me/performance?' + params).catch(error => ({ error: error.message }));
@@ -830,6 +846,7 @@ async function loadPage() {
 async function navigate(page, stat, query = '') {
   if (!pageAllowed(page)) return;
   quoteSelection.clear();
+  desk.enter(page,stat);
   state.page = page;
   state.query = query;
   state.category = '';
@@ -965,16 +982,27 @@ function renderInquiryPage() {
     </div>
     </form></div></main>`;
   const page = app.querySelector('.inquiry-page');
+  const link = history.state?.serviceClient;
+  if (link && link.employee === state.session.employee.id && pageAllowed('clients')) {
+    const form = page.querySelector('.inquiry-form');
+    form.dataset.client = link.id;
+    form.elements.customer_name.value = link.name;
+    const tick = document.createElement('p');
+    tick.className = 'hint';
+    tick.textContent = '本单将关联至客户档案「' + link.name + '」。若客户有误，请返回后重新选择。';
+    form.prepend(tick);
+  }
   enableInquirySwipeBack(page);
   window.scrollTo(0, 0);
   page.querySelector('h1').focus({ preventScroll: true });
 }
 
-function openInquiryPage() {
+function openInquiryPage(contact = null) {
   if (!canStartInquiry() || isInquiryPage()) return;
   const { page, query, category, filter, pageNumber } = state;
   const origin = { page, query, category, filter, pageNumber, scroll: window.scrollY };
-  history.pushState({ inquiryOrigin: origin }, '', inquiryHash);
+  const serviceClient = contact?.id ? { ...contact, employee:state.session.employee.id } : null;
+  history.pushState({ inquiryOrigin: origin, serviceClient }, '', inquiryHash);
   renderInquiryPage();
 }
 
@@ -1639,9 +1667,13 @@ async function showLibraryQuote(id) {
     ${shipmentProducts.length ? shipmentCargo(shipmentProducts, true) : cargoSection(cargo, item, itemPhotoUrl(item.id, true))}`, true);
 }
 
+function pilotNote() {
+  return state.session.serviceMode === 'admin' ? '<p class="hint">客服与跟进目前仅超管试用。其他岗位的客服权限即使勾选，试用期间也不生效。</p>' : '';
+}
+
 function employeePermissionEditor(groups, overrides) {
   return `<details class="employee-permission-editor">
-    <summary>权限管理</summary>
+    <summary>权限管理</summary>${pilotNote()}
     <div class="employee-permission-tools">
       <p class="muted">勾选为允许，取消勾选为禁止。</p>
       <button type="button" class="button text" data-reset-employee-permissions>恢复岗位权限</button>
@@ -1863,7 +1895,11 @@ async function refreshCustomerSession() {
   }
 }
 
+const desk = createServiceDesk({ app, dialog, state, esc, icon, api, toast, can, openModal, modalActions, input, options, action,
+  moment, money, quoteAmount, quoteStatus, orderStatus, pageHead, navigate, loadPage, render, openInquiryPage, code, refreshNotices, isInquiryPage });
+
 const clickHandlers = {
+  service: desk.click,
   'performance-period': ({ period }) => selectPerformance('period', period),
   'performance-view': ({ view }) => selectPerformance('view', view),
   'performance-inquiry': ({ id }) => navigate('mine', undefined, code(id)),
@@ -1903,7 +1939,7 @@ const clickHandlers = {
     await loadPage();
     app.querySelector('[data-action="customer-match"]')?.focus({ preventScroll: true });
   },
-  new: openInquiryPage,
+  new: () => openInquiryPage(),
   'inquiry-back': () => leaveInquiryPage(),
   'recognize-documents': (_data, button) => recognizeDocuments(button.form, button),
   'remove-recognized-photo': (data, button) => {
@@ -1990,6 +2026,7 @@ const clickHandlers = {
   'logout-employee': async () => {
     await api('/logout', { kind: 'employee' });
     sessionStorage.setItem('barsan-logged-out', '1');
+    desk.reset();
     state.session.employee = null;
     dialog.close();
     render();
@@ -2008,6 +2045,7 @@ const clickHandlers = {
 };
 
 const formHandlers = {
+  service: desk.submit,
   'management-range': (_form, fields) => {
     const from = fields.get('from');
     const to = fields.get('to');
@@ -2070,10 +2108,11 @@ const formHandlers = {
     });
     upload.append('inquiry', JSON.stringify({
       customer_name: form.elements.namedItem('customer_name').value,
+      ...(form.dataset.client && { service_client_id: Number(form.dataset.client) }),
       items: items.length ? items : [{}],
     }));
     const result = await api('/inquiries', upload);
-    if (form.isConnected) await leaveInquiryPage(pageAllowed('mine') ? 'mine' : 'dashboard');
+    if (form.isConnected) await leaveInquiryPage(form.dataset.client ? null : pageAllowed('mine') ? 'mine' : 'dashboard');
     toast('已提交 ' + n(result.item_ids.length) + ' 项询价');
   },
   async quote(form, fields) {
@@ -2150,6 +2189,7 @@ const formHandlers = {
   async profile(_form, fields) {
     await api('/demo/login', { id: fields.get('id') });
     sessionStorage.removeItem('barsan-logged-out');
+    desk.reset();
     state.session = await api('/session');
     state.notices = { unread: 0, items: [] };
     state.dashboard = null;
@@ -2352,6 +2392,18 @@ async function initialize() {
   if (isInquiryPage() && canStartInquiry()) {
     render();
     await refreshNotices();
+    return;
+  }
+  if (toolbarLink && pageAllowed('assistant')) {
+    await Promise.all([desk.identify(),refreshNotices()]);
+    return;
+  }
+  if (validId(clientLink) && pageAllowed('clients')) {
+    await Promise.all([navigate('clients',{ id:Number(clientLink),tab:'profile' }),refreshNotices()]);
+    return;
+  }
+  if (assistantLink && pageAllowed('assistant')) {
+    await Promise.all([navigate('assistant'), refreshNotices()]);
     return;
   }
   if (validId(reviewLink) && pageAllowed('queue')) {
