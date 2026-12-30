@@ -11,11 +11,11 @@ const unavailable = '暂时无法核实会话存档，请稍后重新读取';
 const consentChanged = '客户授权状态已变化，已停止读取，请刷新';
 const age = 15 * 60 * 1000;
 
-function runWorker(params) {
+function runWorker({signal, ...params}) {
   return new Promise((resolve, reject) => {
     const child = spawn('/usr/bin/python3', ['-I', worker], {
       stdio:['pipe','ignore','ignore','pipe'], env:{ PATH:'/usr/bin:/bin', LANG:'C.UTF-8' },
-      cwd:'/', timeout:18000, killSignal:'SIGKILL',
+      cwd:'/', timeout:18000, killSignal:'SIGKILL', signal,
     });
     const fail = () => reject(new HttpError(503, unavailable));
     const chunks = [];
@@ -25,7 +25,7 @@ function runWorker(params) {
     child.stdio[3].on('error', fail);
     child.stdio[3].on('data', chunk => {
       size += chunk.length;
-      if (size > 65536) { child.kill('SIGKILL'); return fail(); }
+      if (size > (params.mode === 'review' ? 2*1024*1024 : 65536)) { child.kill('SIGKILL'); return fail(); }
       chunks.push(chunk);
     });
     child.once('close', code => {
@@ -66,7 +66,7 @@ export function createChatArchive({ env, db, fetchImpl = fetch, reader = runWork
       return value;
     } catch { throw new HttpError(503, unavailable); }
   }
-  async function permission(actor, peer) {
+  async function permit(actor, single = false) {
     if (!bearer || expires <= Date.now()) {
       const auth = await request('gettoken', { corpid:corp, corpsecret:secret });
       assert(auth.access_token, 503, unavailable);
@@ -76,6 +76,7 @@ export function createChatArchive({ env, db, fetchImpl = fetch, reader = runWork
     const auth = {access_token:bearer};
     const { ids } = await request('msgaudit/get_permit_user_list', auth, {});
     if (!Array.isArray(ids) || !ids.includes(actor)) return {state:'outside'};
+    if (single && ids.length !== 1) return {state:'scope'};
     // 上游按企业推送加密流，若实际范围扩大到非试用人员，整条读取路径关闭。
     const settings = roleSettings(db);
     if (!ids.every(id => {
@@ -83,6 +84,12 @@ export function createChatArchive({ env, db, fetchImpl = fetch, reader = runWork
       const member = row && employeeView(row, settings);
       return member && member.roles.includes('admin') && member.permissions.includes('serviceAI') && canReadClients(member);
     })) return {state:'scope'};
+    return {state:'granted',auth};
+  }
+  async function permission(actor, peer) {
+    const scope = await permit(actor);
+    if (scope.state !== 'granted') return scope;
+    const {auth} = scope;
     // exteranalopenid 为企微 check_single_agree 接口使用的实际拼写。
     const pair = { userid:actor, exteranalopenid:peer };
     const result = await request('msgaudit/check_single_agree', auth, { info:[pair] });
@@ -120,5 +127,65 @@ export function createChatArchive({ env, db, fetchImpl = fetch, reader = runWork
       throw new HttpError(503,unavailable);
     } finally { reading = false; }
   }
-  return { enabled:true, latest, confirm };
+  // 整理回复须另外启用。仅允许唯一开启存档的超管，服务端确定成员和客户，浏览器不能指定。
+  async function soleOwner(actor) {
+    return (await permit(actor,true)).state === 'granted';
+  }
+  async function approved(actor, getContacts, signal, prior) {
+    const scope = await permit(actor,true);
+    assert(scope.state === 'granted',403,'存档范围已变化，已停止整理');
+    signal.throwIfAborted();
+    const raw = await getContacts(actor);
+    assert(Array.isArray(raw) && raw.length <= 10000,503,unavailable);
+    const peers = [...new Set(raw)].filter(p=>typeof p === 'string' && p !== actor && /^[\w-]{3,128}$/.test(p));
+    const wanted = prior ? peers.filter(p=>prior.has(p)) : peers;
+    const result = new Map();
+    async function batch(start) {
+      signal.throwIfAborted();
+      const ids = new Set(wanted.slice(start,start+100));
+      const info = [...ids].map(exteranalopenid=>({userid:actor,exteranalopenid}));
+      const { agreeinfo } = await request('msgaudit/check_single_agree',scope.auth,{info});
+      assert(Array.isArray(agreeinfo),503,unavailable);
+      for (const row of agreeinfo) {
+        const peer = row.exteranalopenid;
+        assert(row.userid === actor && ids.delete(peer),503,unavailable);
+        const since = Number(row.status_change_time)*1000;
+        if (row.agree_status === 'Agree' && Number.isSafeInteger(since) && since > 0 && since <= Date.now()) {
+          result.set(peer,since);
+        }
+      }
+    }
+    for (let start=0; start<wanted.length; start+=400) {
+      await Promise.all([0,100,200,300].filter(k=>start+k<wanted.length).map(k=>batch(start+k)));
+    }
+    return result;
+  }
+  async function review(actor,{ getContacts, floor, after, signal, check }) {
+    try {
+      const before = await approved(actor,getContacts,signal);
+      signal.throwIfAborted();
+      check();
+      if (!before.size) return { allowed:before, events:[], cursor:'0', limited:false };
+      const from = Math.max(floor,Date.now()-5*86400000);
+      const approvedSince = Object.fromEntries([...before].map(([p,t])=>[p,Math.max(from,t)]));
+      const result = await reader({ corp, secret, version, pem:join(directory,'wx-archive.pem'),
+        mode:'review', actor, approved:approvedSince, cursor:after, signal });
+      assert(result.state === 'reviewed' && /^\d{1,20}$/.test(result.cursor) &&
+        typeof result.cursor === 'string' && typeof result.limited === 'boolean' &&
+        Array.isArray(result.events) && result.events.length <= 600,503,unavailable);
+      signal.throwIfAborted();
+      check();
+      const final = await approved(actor,getContacts,signal,before);
+      for (const [peer,time] of before) if (final.get(peer) !== time) before.delete(peer);
+      const events = result.events.filter(e => before.has(e.peer) && Number.isSafeInteger(e.at) &&
+        e.at >= approvedSince[e.peer] && e.at <= Date.now()+5000);
+      signal.throwIfAborted();
+      check();
+      return {allowed:before,events,cursor:result.cursor,limited:result.limited};
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      throw new HttpError(503,unavailable);
+    }
+  }
+  return { enabled:true, latest, confirm, soleOwner, review };
 }

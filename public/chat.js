@@ -64,6 +64,12 @@ function basis(guide) {
     p.append(small);
     items.append(p);
   }
+  if (guide.personal) {
+    const note = document.createElement('p');
+    note.className = 'note';
+    note.textContent = '追问参考了你的回复习惯。点「换一版」可看标准问法。';
+    items.append(note);
+  }
   if (guide.historyHit) {
     const note = document.createElement('p');
     note.className = 'note';

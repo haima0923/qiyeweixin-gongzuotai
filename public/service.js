@@ -274,10 +274,93 @@ export function createServiceDesk(ui) {
   const articleBody = row => `<p><b>常见问法</b>　${esc(row.question)}</p><p class="svc-answer">${esc(row.answer)}</p>
     <p class="svc-boundary">${icon('shield',15)} ${esc(row.limits)}</p>${row.origin ? `<p class="svc-basis">依据　${esc(row.origin)}</p>` : ''}
     ${row.keywords ? `<small>关键词　${esc(row.keywords)}</small>` : ''}`;
-  function previewForm() {
+  const learningPath='/service/knowledge/learning';
+  let experience;
+  function learningPage(data) {
+    experience=data;
+    const title='我的回复习惯';
+    const rev=`data-revision="${data.revision}"`;
+    if (!data.enabled) {
+      openModal(title,form('learn-enable',`<div class="svc-learn">
+        <p>自动整理已关闭。已有客服知识和正常接待不受影响。</p>
+        ${data.configured ? `<p>仅整理你本人跟进、已同意存档的客户单聊。由公司服务器提炼主题和追问习惯，不保存原话，不自动发送或修改公司规则。</p>
+          ${input('从何时开始',select('整理范围','range',{future:'从现在开始',recent:'包括企微仍可提供的近 5 天'},'future'))}
+          <label class="svc-check"><input type="checkbox" name="covered" required>已确认公司的告知和授权覆盖改进客服与整理内部知识库</label>
+          ${modalActions('开启自动整理')}` : '<p>会话存档暂不可用，请先核对配置。</p>'}
+        </div>`,rev));
+      return;
+    }
+    const labels = {new:'等待首次整理', ready:'最近一次整理完成', limited:'消息量较多，本轮仅整理最近一部分',
+      unavailable:'暂未核实存档，已暂停应用个人习惯',scope:'存档成员范围有变化，已暂停应用个人习惯'};
+    const observe = row=>row.observed?.length ?
+      `<small>回复中提到过${row.observed.map(v=>esc(v.label)+'（'+v.count+'）').join('、')}</small>`:'';
+    const summary = data.habits.map(row=>`<div class="svc-learn-row">
+        <div class="svc-learn-title"><b>${esc(row.label)}</b><span>${row.active?(data.applying?'草稿已采用':'暂未使用'):'积累中'}</span></div>
+        <small>${row.count} 组追问，来自 ${row.contacts} 位客户</small>
+        ${row.detail?`<p>${esc(row.detail)}</p>`:''}
+        ${row.example?`<small>${row.active?'问法示例':'根据一次追问试写，尚未采用'}</small>
+          <p class="svc-answer" dir="auto">${esc(row.example)}</p>`:''}</div>`).join('');
+    const topics=data.frequent.map((row,i)=>`<div class="svc-learn-row">
+        <div class="svc-learn-title"><b>${esc(row.label)} · ${row.count} 组</b>
+        ${row.trial?button('learn-trial','试问',i,'text'):''}</div>${observe(row)}</div>`).join('');
+    const gaps=data.candidates.map((r,i)=>`<details class="svc-learn-row">
+        <summary>${esc(r.draft.title)} · ${r.count} 组${r.saved?' · 已存':''}</summary>
+        ${observe(r)}
+        <p>${esc(r.draft.question)}</p><p class="svc-answer">${esc(r.draft.answer)}</p>
+        <p class="svc-boundary">${esc(r.draft.limits)}</p>
+        ${r.saved?`<small>知识库已有同名条目，${r.saved==='active'?'已启用':'暂未启用'}。</small>`:
+          button('learn-add','核对并编辑',i)}</details>`).join('');
+    openModal(title,`<div class="svc svc-learn">
+      <div class="svc-learn-summary">
+        <div><strong>${data.samples}</strong>有效问答</div><div><strong>${data.contacts}</strong>客户人数</div>
+        <div><strong>${data.applying?data.active:0}</strong>采用的习惯</div>
+      </div>
+      <div class="svc-learn-title">
+        <div><b role="status">${data.busy?'正在整理…':esc(labels[data.state])}</b>
+          <small>${data.checked?moment(data.checked,true)+' 更新':'等待有效的问答'} · 仅自己可见</small></div>
+        ${data.busy?button('learning','查看进度'):data.configured?button('learn-refresh','立即整理','','secondary','refresh'):''}
+      </div>
+      <section><h3>我的追问习惯</h3>
+        <small>同类追问至少 3 组、来自 2 位客户，且至少三分之二的问法一致，才会用于首版草稿。点「换一版」可看标准问法。</small>
+        ${summary || '<p>还没有足够的追问记录。继续正常接待即可。</p>'}</section>
+      ${topics?`<section><h3>客户常问什么</h3>${topics}</section>`:''}
+      <section><h3>待核实的问答${gaps?' · '+data.candidates.length:''}</h3>
+        <small>${gaps?'根据问题类型和回复要点整理，以下均为建议。只有你核对、勾选并保存后才会供团队引用。':'暂时没有需要补充的问答。'}</small>${gaps}</section>
+      <details class="svc-learn-controls"><summary>整理范围与设置</summary>
+        <p>只看你本人跟进且已同意存档的外部客户单聊。打开「AI接待」时顺带整理，每 15 分钟最多自动整理一次。超过 5 天未使用，部分较早的问答可能无法补回。</p>
+        <p>仅在公司服务器处理文字。保留近 30 天的分类、追问特征和去重标记，不保存聊天原文。具体报价、时效和赔偿由人工核实。</p>
+        <p>${data.personalized?'草稿可以采用稳定的追问习惯。':'只整理习惯，当前草稿使用标准问法。'}</p>
+        <div class="svc-actions">${button('learn-style',data.personalized?'只整理，不改草稿':'在草稿中使用习惯')}
+          ${button('learn-stop','关闭并清空','','text')}</div>
+      </details>
+      <p class="svc-learn-feedback" role="status"></p>
+    </div>`);
+    dialog.querySelector('.dialog-content').scrollTop=0;
+  }
+  async function learningAction(op,target) {
+    const box=dialog.open && dialog.contains(target) ? dialog.querySelector('.svc-learn') : null;
+    const note=box?.querySelector('.svc-learn-feedback');
+    const row=experience;
+    if (op==='refresh') {
+      target.textContent='核对授权中…';
+      box.querySelector('[role=status]').textContent='正在整理，关掉页面也可以';
+    }
+    try {
+      const result=await api(learningPath,op==='show'?undefined:{
+        op,revision:row.revision,...(op==='style' && {apply:!row.personalized})});
+      if (state.page==='knowledge' && state.result?.learning && target.isConnected &&
+          (!box || dialog.open && box.isConnected)) learningPage(result);
+    } catch(error) {
+      if (!note?.isConnected) throw error;
+      const show=box.querySelector('[role=status]');
+      show.textContent=error.message;
+      if (op==='refresh') target.textContent='立即整理';
+    }
+  }
+  function previewForm(initial='20 箱衣服到卡萨布兰卡，询价还需要什么资料？') {
     openModal('知识库试问',form('preview',`
       <p class="form-intro">只用已启用的知识试答。无需选择客户，不保存试问，也不会发送消息。</p>
-      ${area('模拟客户消息','question','20 箱衣服到卡萨布兰卡，询价还需要什么资料？',1000,3,'required dir="auto"')}
+      ${area('模拟客户消息','question',initial,1000,3,'required dir="auto"')}
       <div class="svc-actions">${select('回复语言','language',{'':'自动识别语言',zh:'中文',fr:'法语',en:'英语',ar:'阿拉伯语'})}
         <button class="button primary" type="submit">试问一下</button></div>
       <div class="svc-preview" role="status" aria-live="polite"></div>`));
@@ -293,6 +376,7 @@ export function createServiceDesk(ui) {
       refs.length ? '找到了相关的自定义知识。单聊中还会由模型结合问法起草。' : '没有匹配到已启用的知识。可新增问答或调整关键词。');
     return `${data.reply ? `<div class="svc-answer" dir="auto">${esc(data.reply)}</div>` : ''}
       <p class="svc-boundary">${icon('shield',15)} ${esc(note)}</p>
+      ${data.guide?.personal ? '<p class="svc-basis">问法参考了你个人的回复习惯。</p>' : ''}
       ${data.guide?.historyHit ? '<p class="svc-basis">品名与报价资料库匹配，未使用历史价格。</p>' : ''}
       ${refs.map(r=>`<div class="svc-basis">${esc(r.title)} · 版本 ${r.revision}${r.origin ? ' · ' + esc(r.origin) : ''}</div>`).join('')}`;
   }
@@ -313,7 +397,7 @@ export function createServiceDesk(ui) {
           button('toggle',r.enabled ? '停用' : '启用',r.id,r.enabled ? 'secondary' : 'primary') : ''}</div>
       </footer></article>`).join('');
     return pageHead('客服知识库',`共 ${d.total} 条匹配知识。历史价格仅供内部核价。 `, manage ?
-      `<div class="svc-actions">${preview ? button('preview','试问','','secondary') : ''}${button('samples','物流问答模板','','secondary','library')}${button('article','新增知识','','primary','plus')}</div>` : '') +
+      `<div class="svc-actions">${d.learning ? button('learning','我的回复习惯') : ''}${preview ? button('preview','试问','','secondary') : ''}${button('samples','物流问答模板','','secondary','library')}${button('article','新增知识','','primary','plus')}</div>` : '') +
       `<section class="panel">${controls}${rows || empty(manage ? '暂无匹配的知识。可以从物流问答模板开始，核对后启用。' : '没有可供参考的已启用知识。')}
         ${pagination(d)}</section>`;
   }
@@ -478,6 +562,14 @@ export function createServiceDesk(ui) {
           return confirm('解除关联',`从 ${esc(c.name)} 的档案解除 ${code(ref)}，原询价及订单会保留。`,'unlink',ref);
         case 'article': return articleForm();
         case 'preview': return previewForm();
+        case 'learning': return await learningAction('show',target);
+        case 'learn-refresh': return await learningAction('refresh',target);
+        case 'learn-style': return await learningAction('style',target);
+        case 'learn-trial': return previewForm(experience.frequent[Number(ref)].trial);
+        case 'learn-add': return articleForm(experience.candidates[Number(ref)].draft);
+        case 'learn-stop': return openModal('关闭并清空个人习惯',form('learn-clear',
+          '<p>停止整理，清除在线系统中的个人习惯、去重标记和待核实建议。原有知识、单独保存的问答和企微存档不受影响。</p>'+
+          modalActions('确认关闭并清空'),`data-revision="${experience.revision}"`));
         case 'edit-article': return articleForm(article());
         case 'toggle':
           return confirm(article().enabled ? '停用知识' : '启用知识',`《${esc(article().title)}》将${article().enabled ? '停止用于接待' : '成为员工和 AI 可参考的回答'}。`,'toggle',ref);
@@ -521,6 +613,12 @@ export function createServiceDesk(ui) {
         await api('/service/notices/test',{confirm:true});
         message = '企微已受理，请查看本人企微应用消息';
         break;
+      case 'learn-enable': case 'learn-clear': {
+        const result=await api(learningPath,{...revisionData,...(op==='learn-clear'?
+          {op:'clear',confirm:true}:{op:'enable',covered:fields.has('covered'),range:values.range})});
+        if (el.isConnected && dialog.open && state.page==='knowledge') learningPage(result);
+        return;
+      }
       case 'filter': filters[state.page] = values; return loadPage();
       case 'preview': {
         const out = el.querySelector('.svc-preview');
@@ -629,6 +727,7 @@ export function createServiceDesk(ui) {
   });
   function reset() {
     composer.reset();
+    experience=undefined;
     current = null;
     toolbar = null;
     for (const page of Object.keys(filters)) filters[page] = {};

@@ -133,11 +133,67 @@ def latest(config, sdk):
     return {"state": "catchup", "cursor": str(overlap)}
 
 
+def review(config, sdk):
+    """A separate opt-in cursor. Emit only approved direct text turns over the private pipe."""
+    actor, since = config["actor"], config["approved"]
+    if not since or actor in since:
+        raise ValueError()
+    after = int(config["cursor"])
+    records = deque(maxlen=600)
+    limited = False
+    # An unusually large backlog must not stall sending. Keep the newest complete window.
+    for _ in range(32):
+        batch = sdk.batch(after)
+        if not batch:
+            break
+        for item in sorted(batch, key=lambda m: int(m["seq"])):
+            seq = int(item["seq"])
+            if not after < seq < (1 << 64):
+                raise RuntimeError()
+            after = seq
+            if len(records) == records.maxlen:
+                limited = True
+            records.append(item)
+    else:
+        raise RuntimeError()
+    # Re-read the tail to join a delayed reply and handle recalls. Never use the live chat cursor.
+    overlap = int(records[-81]["seq"]) if len(records) > 80 else int(config["cursor"])
+    events = []
+    for item in records:
+        if item["publickey_ver"] != config["version"]:
+            raise RuntimeError()
+        msg = sdk.message(item)
+        recipients, sender = msg.get("tolist"), msg.get("from")
+        if msg.get("roomid") != "" or not isinstance(recipients, list) or len(recipients) != 1:
+            continue
+        if sender == actor:
+            peer, outgoing = recipients[0], True
+        elif recipients[0] == actor:
+            peer, outgoing = sender, False
+        else:
+            continue
+        if peer not in since:
+            continue
+        at = int(msg["msgtime"])
+        if at < since[peer]:
+            continue
+        event = dict(peer=peer, at=at, sent=outgoing, id=msg["msgid"], kind="break")
+        kind = msg.get("msgtype")
+        if kind in ("revoke", "disagree", "agree") or msg.get("action") == "recall":
+            event["kind"] = "reset"
+        elif kind == "text" and msg.get("action") == "send":
+            text = msg.get("text", {}).get("content")
+            if isinstance(text, str) and 0 < len(text.strip()) <= 600:
+                event.update(kind="text", text=text.strip())
+        events.append(event)
+    return dict(state="reviewed", events=events, limited=limited, cursor=str(overlap))
+
+
 def main():
     config = json.load(sys.stdin)
     sdk = Finance(config)
     try:
-        result = latest(config, sdk)
+        result = review(config, sdk) if config.get("mode") == "review" else latest(config, sdk)
         with os.fdopen(3, "wb") as pipe:
             pipe.write(json.dumps(result, ensure_ascii=False).encode("utf-8"))
     finally:

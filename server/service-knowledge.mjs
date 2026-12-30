@@ -43,7 +43,7 @@ export function rankKnowledge(message, rows, products = '') {
   return ranked.sort((a,b) => b.score - a.score || b.entry.id - a.entry.id).slice(0, 4).map(r => r.entry);
 }
 
-export function createKnowledge(db) {
+export function createKnowledge(db,learning) {
   function list(user, query) {
     reader(user);
     const manage = has(user, 'serviceKnowledge');
@@ -162,7 +162,7 @@ export function createKnowledge(db) {
     }), page,
       more: (rows.at(-1)?.revision ?? 0) > 1 };
   }
-  function lookup(user, message, products = '', language, alternate) {
+  function lookup(user, message, products = '', language, alternate, personal=false) {
     requireRight(user, 'serviceAI');
     const question = clean(message, 5000, '客户问题');
     const rows = db.all('SELECT ' + columns + ' FROM service_knowledge k WHERE k.enabled=1');
@@ -183,7 +183,8 @@ export function createKnowledge(db) {
     const matched = primary ? facts.keys.map(k=>ready.get(k)).filter(Boolean) : [];
     // 对相同问题有人工编辑的条目时不套用预置回答，保留原有引用与生成流程。
     const revised = custom.some(r => facts.keys.includes(r.library_key) || normalize(r.question) === normalize(question));
-    const guide = language && primary && !revised ? composeReply(facts,matched,language,alternate) : undefined;
+    const guide = language && primary && !revised ? composeReply(facts,matched,language,alternate,
+      personal && !alternate ? learning?.preference(user,facts.topic,language) : undefined) : undefined;
     const sources = (revised ? [...custom, ...matched] : [...matched, ...custom]).slice(0,4);
     return { sources, guide };
   }

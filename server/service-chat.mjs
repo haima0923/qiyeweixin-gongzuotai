@@ -28,7 +28,7 @@ function admin(user) {
 }
 
 // 临时令牌不进入 URL、数据库或客户端持久存储。确认接口只做核对，实际发送由当前页面的原生企微接口完成。
-export function createChat({ toolbar, knowledge, config, archive, rate, appKey, draft = chatDraft }) {
+export function createChat({ toolbar, knowledge, config, archive, rate, appKey, draft = chatDraft, learning }) {
   const turns = new Map(), confirmations = new Map(), running = new Set();
   function remember(map, key, value, ttl) {
     if (map.size >= 200) map.delete(map.keys().next().value);
@@ -55,6 +55,7 @@ export function createChat({ toolbar, knowledge, config, archive, rate, appKey, 
       rate('chat-open:' + user.id, 24, 60);
       const { contact, external, hash } = await who();
       const msg = await latest(external);
+      learning?.onOpen(check(),check,msg.state);
       const incoming = msg.state === 'text';
       const key = token();
       const turn = { actor:user.id, session, hash, state:msg.state, until:Date.now()+lifetime,
@@ -89,6 +90,8 @@ export function createChat({ toolbar, knowledge, config, archive, rate, appKey, 
       }
       if (turn.job?.result) assert(knowledge.current(turn.job.result.sources), 409, '参考知识已变更，请重新生成');
       if (turn.job?.result?.guide?.historyHit) requireRight(check(),'quoteLibrary');
+      const revision=turn.job?.result?.guide?.personal;
+      if (revision) assert(learning?.valid(check(),revision),409,'个人回复习惯已更新，请重新生成');
     }
     if (action === 'draft') {
       const language = input.language ?? turn.language;
@@ -113,7 +116,7 @@ export function createChat({ toolbar, knowledge, config, archive, rate, appKey, 
         try {
           job.result = quick ? { reply:questionFor({ language, intent:input.intent, manual:true, alternate:job.alternate }),
             quick:true, needsHuman:true, sources:[] } :
-            await draft({ user:check(), question, language, knowledge, config, alternate:job.alternate,
+            await draft({ user:check(), question, language, knowledge, config, alternate:job.alternate, personal:!!turn.mark,
               reserveModel:()=>rate('service-ai:' + user.id, config.limit, 60) });
         }
         catch (e) { job.error = e instanceof HttpError ? e : new HttpError(502, '暂未生成回复，可直接编辑'); }
@@ -130,6 +133,7 @@ export function createChat({ toolbar, knowledge, config, archive, rate, appKey, 
       await recheck();
       valid();
       assert(job === turn.job, 409, expired);
+      learning?.exclude(check(),job.result.reply);
       return { reply:job.result.reply, needsHuman:job.result.needsHuman, clarification:job.result.clarification,
         quick:job.result.quick, guided:job.result.guided, references:job.result.sources.length, guide:job.result.guide };
     }

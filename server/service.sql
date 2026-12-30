@@ -90,3 +90,25 @@ CREATE TABLE IF NOT EXISTS service_notices (
 );
 CREATE INDEX IF NOT EXISTS service_notices_retry ON service_notices(delivery, retry_at);
 CREATE INDEX IF NOT EXISTS service_notices_recipient ON service_notices(recipient, read_at, id);
+
+-- 单人试用，开启前表为空。原文、客户标识和单票条件都不写入下列三张表。
+CREATE TABLE IF NOT EXISTS service_learning (
+  slot INTEGER PRIMARY KEY CHECK(slot=1), actor TEXT NOT NULL UNIQUE REFERENCES employees(id),
+  generation TEXT NOT NULL, enabled_at INTEGER NOT NULL, earliest INTEGER NOT NULL,
+  cursor TEXT NOT NULL DEFAULT '0', attempted INTEGER NOT NULL DEFAULT 0, checked INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL DEFAULT 'new' CHECK(state IN ('new','ready','limited','unavailable','scope')),
+  personalized INTEGER NOT NULL DEFAULT 1 CHECK(personalized IN (0,1)),
+  revision INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS service_learning_signals (
+  actor TEXT NOT NULL REFERENCES service_learning(actor) ON DELETE CASCADE,
+  fingerprint TEXT NOT NULL, contact TEXT NOT NULL, day INTEGER NOT NULL,
+  features TEXT NOT NULL CHECK(json_valid(features)),
+  PRIMARY KEY (actor, fingerprint)
+);
+CREATE INDEX IF NOT EXISTS learning_day ON service_learning_signals(day);
+CREATE TABLE IF NOT EXISTS service_learning_omit (
+  actor TEXT NOT NULL REFERENCES service_learning(actor) ON DELETE CASCADE,
+  fingerprint TEXT NOT NULL, day INTEGER NOT NULL,
+  PRIMARY KEY (actor,fingerprint)
+);

@@ -1,5 +1,6 @@
 import { fields, supplied } from './service-questions.mjs';
 import { library, originalKey } from './service-library.mjs';
+import { personalAsk } from './service-patterns.mjs';
 
 const origins = /义乌|广州|深圳|东莞|宁波|佛山|温州|杭州|上海|青岛|厦门|中山|金华|北京|汕头|泉州|苏州|绍兴|天津|成都|南京|济南|武汉|重庆|南通|台州|江门|无锡|郑州|临沂|yiwu|guangzhou|canton\b|shenzhen|ningbo|shanghai|dongguan|foshan|hangzhou|qingdao|xiamen|beijing|wenzhou|ييوو|إيوو|ايوو|كوانزو|غوانغتشو|شنغهاي|غوانزو|كوانجو/;
 const destinations = /卡萨(?:布兰卡)?|马拉喀什|马拉喀[斯施]|丹吉尔|拉巴特|菲斯|非斯|阿加迪尔|盖尼特拉|梅克内斯|得土安|索维拉|乌季达|胡里卜盖|卡萨布兰加|\b(?:casa(?:blanca)?|marrake(?:ch|sh)|rabat|tang(?:er|ier|iers)|agadir|f[eè]s|mekn[eè]s|k[eé]nitra|oujda|khouribga|t[eé]touan|essaouira|safi|mohammedia|nador|el jadida)\b|الدار البيضاء|كازا|مراكش|طنجة|الرباط|أكادير|فاس|القنيطرة|مكناس|تطوان|وجدة/;
@@ -75,7 +76,7 @@ const manualTips = {
   route:'按货物核实运输方式', volume:'仅估算包装体积',
 };
 
-export function composeReply(facts, sources, language, alternate = false) {
+export function composeReply(facts, sources, language, alternate = false, style) {
   const i = modes.indexOf(language);
   const {topic,text,profile,price,when,hasSpecial} = facts;
   const primary = sources.find(r => originalKey(r) === topic);
@@ -260,6 +261,17 @@ export function composeReply(facts, sources, language, alternate = false) {
     }
     if (topic==='track' && !includes('tracking')) ask = '方便告诉我' + list + '吗？';
   }
+  // 只调整已启用知识中缺少的追问项，不改变已给资料、结论、人工核实提示或计算结果。
+  let personal;
+  if (!outside && !alternate && missing.length && style?.topic===topic && style.language===language) {
+    if (topic==='quote' && style.order.includes('photo') && !given.has('protection') && !missing.includes('protection')) need('photo');
+    const personalized=personalAsk(style,language,missing);
+    if (personalized) {
+      ask=personalized;
+      personal=style.revision;
+      if (i===0 && style.greeting) intro=(style.greeting==='formal'?'您好，':'你好，')+intro;
+    }
+  }
   const parts = !missing.length && enough ? [enough] : [intro,ask,end];
   if (alternate && !ask) parts.unshift(say('您好，','Bonjour !','Hello!','مرحباً،'));
   const reply = parts.filter(Boolean).join(i === 0 ? '' : ' ');
@@ -268,5 +280,6 @@ export function composeReply(facts, sources, language, alternate = false) {
   return { advice:{ reply, sourceIds:used.map(r=>r.id), needsHuman:outside || !['route','volume','packing'].includes(topic) || price || when,
     reason:used.map(r=>r.title).join('、'), confidence:'medium', customerSummary:primary.title,
     extractedProducts:facts.product ? [facts.product] : [], followupSuggestion:reminder + '。' + primary.limits },
-    trackingLink, guide:{ reminder, hint, missing:missing.map(k=>fields[k][0]), historyHit:facts.historyHit } };
+    trackingLink, guide:{ reminder, hint, missing:missing.map(k=>fields[k][0]), historyHit:facts.historyHit,
+      ...(personal && {personal}) } };
 }

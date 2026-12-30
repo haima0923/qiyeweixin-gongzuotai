@@ -7,6 +7,7 @@ import { createServiceNotices } from './service-notices.mjs';
 import { createToolbar } from './service-toolbar.mjs';
 import { createChat, chatLanguage } from './service-chat.mjs';
 import { createChatArchive } from './service-archive.mjs';
+import { createLearning } from './service-learning.mjs';
 import { seedServiceDemo } from './service-demo.mjs';
 
 export function serviceEmployee(user, mode) {
@@ -37,14 +38,16 @@ export function createService({ db, domain, demo, env, appKey, appUrl, wecom, ra
   if (!demo && mode === 'admin' && env.SERVICE_GRANT_ADMIN === '1') grantAdminPilot(db);
   const scopeUser = user => serviceEmployee(user, mode);
   const clients = createClients(db, domain, scopeUser);
-  const knowledge = createKnowledge(db);
+  const archive = chatArchive ?? (!demo && createChatArchive({ env, db }));
+  const learning = createLearning({db,mode,archive,wecom,appKey});
+  const knowledge = createKnowledge(db,learning);
   const assistant = createAssistant({ db, clients, knowledge, appKey, history, config: aiConfig(env, demo) });
   const notices = createServiceNotices(db, wecom, demo ? {} : env, appUrl, scopeUser);
   const toolbar = createToolbar({ db, clients, wecom, env, appKey, appUrl });
-  const archive = chatArchive ?? (!demo && createChatArchive({ env, db }));
-  const chat = createChat({ toolbar, knowledge, archive, rate, appKey, config:aiConfig(env,demo), draft:chatModel });
+  const chat = createChat({ toolbar, knowledge, archive, rate, appKey, config:aiConfig(env,demo), draft:chatModel, learning });
   if (demo && mode !== 'off' && env.DEMO_SERVICE_SEED !== '0') seedServiceDemo(db, createClients(db, domain), knowledge);
-  if (mode !== 'off') assistant.cleanup();
+  const cleanup = ()=>{ assistant.cleanup(); learning.cleanup(); };
+  if (mode !== 'off') cleanup();
   function summary(user) {
     if (!canReadClients(user)) return;
     return clients.dashboard(user);
@@ -66,7 +69,12 @@ export function createService({ db, domain, demo, env, appKey, appUrl, wecom, ra
     if (post && path === '/notices/test') return notices.testSelf(user, input, rate);
     if (get && path === '/clients') return { ...clients.list(user, q), setupNeeded:setupNeeded() };
     if (post && path === '/clients') return clients.create(user, input);
-    if (get && path === '/knowledge') return knowledge.list(user, q);
+    if (get && path === '/knowledge') return {...knowledge.list(user, q),...(learning.allowed(user) && {learning:true})};
+    if (get && path === '/knowledge/learning') return learning.report(user);
+    if (post && path === '/knowledge/learning') {
+      rate('knowledge-learning:' + user.id, 12, 60);
+      return learning.change(user,input,authorized);
+    }
     if (post && path === '/knowledge') return knowledge.save(user, input);
     if (post && path === '/knowledge/templates') return knowledge.enableTemplates(user, input);
     if (post && path === '/knowledge/preview') {
@@ -129,5 +137,5 @@ export function createService({ db, domain, demo, env, appKey, appUrl, wecom, ra
     }
     throw new HttpError(404, '客服接口不存在');
   }
-  return { mode, api, clients, summary, notices, cleanup: assistant.cleanup };
+  return { mode, api, clients, summary, notices, cleanup };
 }

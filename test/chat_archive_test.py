@@ -32,6 +32,39 @@ class Fake:
 
 
 class ArchiveTests(unittest.TestCase):
+    def test_review_only_authorized_pair_since_time_and_no_unrelated_text(self):
+        sdk = Fake([[item(1), item(2, roomid="x"), item(3, tolist=["staff","third"]),
+                    item(4, **{"from":"other"}), item(5), item(6, **{"from":"staff","tolist":["external"]}),
+                    item(7, msgtype="image"), item(8, action="recall",msgtype="revoke"),
+                    item(9, text={"content":"x"*601})], []])
+        config = dict(CONFIG, approved={"external":2002})
+        result = MODULE["review"](config,sdk)
+        self.assertEqual(result["cursor"],"0")
+        self.assertFalse(result["limited"])
+        self.assertEqual([e.get("text") for e in result["events"]],["demo5","demo6",None,None,None])
+        self.assertEqual([e["kind"] for e in result["events"]],["text","text","break","reset","break"])
+        self.assertEqual([e["sent"] for e in result["events"]][:2],[False,True])
+
+    def test_review_window_keeps_uint64_and_overlap(self):
+        n = (1<<63)+500
+        sdk = Fake([[item(n+i*2) for i in range(500)], [item(n+i*2) for i in range(500,650)], []])
+        result = MODULE["review"](dict(CONFIG,approved={"external":1}),sdk)
+        self.assertTrue(result["limited"])
+        self.assertEqual(result["cursor"], str(n+569*2))
+        self.assertEqual(len(result["events"]),600)
+        self.assertEqual(sdk.decoded[0],n+100)
+
+    def test_review_stops_before_scope_or_version_errors(self):
+        sdk = Fake([[item(1)],[]])
+        for ids in ({},{"staff":1}):
+            with self.assertRaises(ValueError):
+                MODULE["review"](dict(CONFIG,approved=ids),sdk)
+        self.assertEqual(sdk.visited,[])
+        with self.assertRaises(RuntimeError):
+            MODULE["review"](dict(CONFIG,approved={"external":1},version=2),sdk)
+        with self.assertRaises(RuntimeError):
+            MODULE["review"](dict(CONFIG,approved={"external":1}),Fake([[item(3)],[item(3)]]))
+
     def test_exact_pair_only(self):
         value = pick(item(1), item(2), item(3, roomid="group"), item(4, tolist=["staff","another"]),
                      item(5, tolist=["other"]), item(6, **{"from":"a-different-client"}))

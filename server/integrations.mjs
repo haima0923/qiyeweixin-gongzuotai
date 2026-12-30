@@ -107,6 +107,11 @@ export function createWeCom(config) {
         .digest('hex');
       return { timestamp, nonceStr, signature };
     },
+    async followedIds(userId) {
+      const result = await call('externalcontact/list', { userid:userId });
+      if (!Array.isArray(result.external_userid) || result.next_cursor) throw new Error('无法核实完整的客户范围');
+      return result.external_userid;
+    },
     async contactFor(userId, externalId) {
       let cursor = '';
       for (let page = 0; page < 10; page++) {

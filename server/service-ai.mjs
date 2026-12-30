@@ -178,18 +178,18 @@ export function previewKnowledge(user,knowledge,question,language) {
   requireRight(user,'serviceAI');
   assert(user.roles.includes('admin'),403,'试问仅向超级管理员开放');
   assert(Object.hasOwn(languages,language),400,'请选择回复语言');
-  const lookup = knowledge.lookup(user,question,'',language);
+  const lookup = knowledge.lookup(user,question,'',language,false,true);
   const matched = lookup.sources.map(({title,revision})=>({title,revision}));
   // 只预览知识库能独立回答的部分，不涉及对话、档案、外部模型或发送权限。
   if (!lookup.restricted && !lookup.guide) return { matched,language };
   return { ...checkedDraft(lookup,question,language), matched, language, restricted:lookup.restricted };
 }
 
-export async function chatDraft({ user, question, language, knowledge, config, alternate, fetchImpl = fetch, reserveModel }) {
+export async function chatDraft({ user, question, language, knowledge, config, alternate, personal=false, fetchImpl = fetch, reserveModel }) {
   // 自动取得的消息仅可交给本机模型。工作台的远端模型选项不适用于这个入口。
   assert(config.enabled && config.loopback && config.format === 'json_schema', 503, '本机接待模型未就绪，可直接编辑回复');
   assert(Object.hasOwn(languages, language), 400, '请选择回复语言');
-  const lookup = knowledge.lookup?.(user,question,'',language,alternate);
+  const lookup = knowledge.lookup?.(user,question,'',language,alternate,personal);
   const sources = (lookup?.sources ?? knowledge.match(user,question)).slice(0, 3);
   if (lookup?.restricted || lookup?.guide) return checkedDraft(lookup,question,language);
   reserveModel?.();
