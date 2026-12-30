@@ -60,6 +60,10 @@
         </div>
         <textarea id="reply" rows="5" maxlength="1400" dir="auto" autocomplete="off" spellcheck="false" placeholder="在这里编辑将发给客户的内容"></textarea>
         <div class="row hint"><span id="status" role="status" aria-live="polite"></span><span id="count">0 / 1400</span></div>
+        <details id="basis" hidden>
+          <summary>回复依据 <span id="basis-count"></span> <span class="private">仅自己可见</span></summary>
+          <div id="sources"></div>
+        </details>
       </section>
       <div id="actions">
         <div class="alert" id="alert" role="alert" hidden></div>

@@ -1,4 +1,5 @@
 import { referenceTranslation } from '../public/service-templates.js';
+import { originalKey } from './service-library.mjs';
 import { triageSchema, triagePrompt, questionFor, suppliedFields } from './service-questions.mjs';
 import { createHmac } from 'node:crypto';
 import { assert, clean, HttpError } from './domain.mjs';
@@ -43,6 +44,16 @@ const clarifications = {
   fr: 'Pourriez-vous préciser votre demande ? Je vais vérifier les détails avec mes collègues avant de vous répondre.',
   ar: 'هل يمكنكم توضيح طلبكم أكثر؟ سأتحقق من التفاصيل مع زملائي قبل تأكيد الإجابة.',
 };
+function restrictedAdvice(language) {
+  const reply = {
+    zh:'方便说明需要核实的货物和运输需求吗？',
+    fr:'Pourriez-vous préciser la marchandise et le service de transport souhaité ?',
+    en:'Could you describe the goods and the shipping service you need?',
+    ar:'هل يمكنكم توضيح نوع البضاعة وخدمة النقل المطلوبة؟',
+  }[language];
+  return { reply, reason:'涉及内部资料或异常要求', confidence:'low', needsHuman:true,
+    customerSummary:'需要人工判断', followupSuggestion:'核对请求，保护内部和客户信息。', extractedProducts:[], sourceIds:[] };
+}
 
 function scrub(value, max) {
   return String(value || '').normalize('NFKC')
@@ -148,11 +159,40 @@ async function completion(config, request, fetchImpl, sources, compact = false) 
   }
 }
 
-export async function chatDraft({ user, question, language, knowledge, config, alternate, fetchImpl = fetch }) {
+// 唯一固定的自助查单地址由服务端在校验完成后附上。用户与模型提供的链接仍然全部拦截。
+function withTrackingLink(advice, plan) {
+  if (plan?.trackingLink && advice.sources.some(r=>originalKey(r)==='track')) {
+    return { ...advice, reply:advice.reply + '\nhttps://bjxt.barsan.cn/customer' };
+  }
+  return advice;
+}
+function checkedDraft(lookup,question,language) {
+  const value = lookup.restricted ? restrictedAdvice(language) : lookup.guide.advice;
+  const advice = withTrackingLink(validateAdvice(value,lookup.sources,question,question,language),lookup.guide);
+  return { reply:advice.reply, needsHuman:advice.needsHuman, clarification:advice.clarification,
+    guide:lookup.guide?.guide, sources:advice.sources.map(({id,revision}) => ({id,revision})) };
+}
+
+export function previewKnowledge(user,knowledge,question,language) {
+  requireRight(user,'serviceKnowledge');
+  requireRight(user,'serviceAI');
+  assert(user.roles.includes('admin'),403,'试问仅向超级管理员开放');
+  assert(Object.hasOwn(languages,language),400,'请选择回复语言');
+  const lookup = knowledge.lookup(user,question,'',language);
+  const matched = lookup.sources.map(({title,revision})=>({title,revision}));
+  // 只预览知识库能独立回答的部分，不涉及对话、档案、外部模型或发送权限。
+  if (!lookup.restricted && !lookup.guide) return { matched,language };
+  return { ...checkedDraft(lookup,question,language), matched, language, restricted:lookup.restricted };
+}
+
+export async function chatDraft({ user, question, language, knowledge, config, alternate, fetchImpl = fetch, reserveModel }) {
   // 自动取得的消息仅可交给本机模型。工作台的远端模型选项不适用于这个入口。
   assert(config.enabled && config.loopback && config.format === 'json_schema', 503, '本机接待模型未就绪，可直接编辑回复');
   assert(Object.hasOwn(languages, language), 400, '请选择回复语言');
-  const sources = knowledge.match(user, question).slice(0, 3);
+  const lookup = knowledge.lookup?.(user,question,'',language,alternate);
+  const sources = (lookup?.sources ?? knowledge.match(user,question)).slice(0, 3);
+  if (lookup?.restricted || lookup?.guide) return checkedDraft(lookup,question,language);
+  reserveModel?.();
   if (!sources.length) {
     const selection = await completion(config,[
       { role:'system', content:triagePrompt },
@@ -237,13 +277,15 @@ export function createAssistant({ db, clients, knowledge, config, appKey, fetchI
       assert(updated.revision === c.revision && updated.owner === c.owner, 409, '客户资料已变化，请刷新后重试');
       return current;
     };
-    // 只有明确追问或点名档案里的货物时才携带旧需求，避免将上批货物当成本次咨询。
-    const related = referBack.test(question) || c.products.toLowerCase().split(/[，、,;；\n]/)
-      .some(word => word.trim().length >= 2 && question.toLowerCase().includes(word.trim()));
+    const lookup = knowledge.lookup?.(user,question,c.products,language);
+    const direct = lookup?.restricted ? restrictedAdvice(language) : lookup?.guide?.advice;
+    // 已有确定答法时，无需查询笔记、客户历史业务或调用模型。
+    const related = !direct && (referBack.test(question) || c.products.toLowerCase().split(/[，、,;；\n]/)
+      .some(word => word.trim().length >= 2 && question.toLowerCase().includes(word.trim())));
     const recent = !related ? [] : db.all(`SELECT question,reply FROM service_notes WHERE client_id=? AND created_at>=?
         ORDER BY id DESC LIMIT 4`, id, new Date(Date.now()-30*86400000).toISOString()).reverse()
       .map(n => ({ question: scrub(n.question, 220), replyDraft: scrub(n.reply, 220) }));
-    const sources = knowledge.match(user, question, c.products);
+    const sources = lookup?.sources ?? knowledge.match(user, question, c.products);
     const records = !related ? [] : clients.business(user, id).filter(r => r.archived_at || r.order_status).slice(0, 4)
       .map(r => ({ goods: scrub(r.products.join('、'), 100), quotedOn: r.archived_at?.slice(0,10),
         orderStatus: r.order_status }));
@@ -269,22 +311,22 @@ export function createAssistant({ db, clients, knowledge, config, appKey, fetchI
         VALUES (?,?,?,?,'running')`, id, user.id, now(), input.request_id).lastInsertRowid;
     });
     try {
-      if (useArchive) {
+      if (useArchive && !direct) {
         const messages = await history.recent(user, id);
         payload.authorizedMessages = messages.slice(-6).map(m => ({ direction: m.direction, content: scrub(m.content, 240) }));
         recheck();
       }
-      const data = await completion(config, [
+      const data = direct ?? await completion(config, [
         { role: 'system', content: systemMessage(language, config.format === 'json_schema') },
         { role: 'user', content: JSON.stringify(payload) },
       ], fetchImpl, sources);
       const current = recheck();
-      if (useArchive) await history.confirm(current, id);
+      if (useArchive && !direct) await history.confirm(current, id);
       recheck();
       assert(knowledge.current(sources), 409, '本次参考的知识已经变更，请重新生成');
       const extractedFrom = [question, ...recent.map(n => n.question), ...(payload.authorizedMessages ?? [])
         .filter(m => m.direction === 'incoming').map(m => m.content)].join('\n');
-      const advice = validateAdvice(data, sources, question, extractedFrom, language);
+      const advice = withTrackingLink(validateAdvice(data, sources, question, extractedFrom, language),lookup?.guide);
       const versions = advice.sources.map(({ id, revision }) => ({ id, revision }));
       db.run(`UPDATE service_suggestions SET status='ok',sources=?,confidence=?,needs_human=?,reply_hash=? WHERE id=?`,
         JSON.stringify(versions), advice.confidence, Number(advice.needsHuman), digest(advice.reply), logId);

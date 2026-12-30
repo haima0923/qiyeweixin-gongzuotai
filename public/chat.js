@@ -49,6 +49,28 @@ function hint(text, busy = false) {
   el('status').classList.toggle('busy',busy);
   el('status').textContent = text;
 }
+function basis(guide) {
+  const box = el('basis');
+  box.open = false;
+  box.hidden = !guide;
+  const items = el('sources');
+  items.replaceChildren();
+  if (!guide) return;
+  el('basis-count').textContent = '· ' + guide.hint.length + ' 条';
+  for (const source of guide.hint) {
+    const p = document.createElement('p'), small = document.createElement('small');
+    p.textContent = source.title;
+    small.textContent = source.origin + ' · 版本 ' + source.revision;
+    p.append(small);
+    items.append(p);
+  }
+  if (guide.historyHit) {
+    const note = document.createElement('p');
+    note.className = 'note';
+    note.textContent = '用报价资料库识别了品名，未引用历史价格。';
+    items.append(note);
+  }
+}
 function target(name = 'AI接待', company = '企业微信 · 客户单聊') {
   el('name').textContent = name;
   el('initial').textContent = name === 'AI接待' ? 'AI' : Array.from(name)[0];
@@ -63,6 +85,7 @@ function reset() {
   el('conversation').hidden = true;
   el('question').textContent = reply.value = el('intent').value = '';
   el('custom').open = false;
+  basis();
   el('send').disabled = true;
   el('send').lastChild.textContent = '确认发送';
   hint('');
@@ -110,6 +133,7 @@ function failure(ctx,error) {
   if ([401,403].includes(error.status)) return gate('暂时无法接待', error.message);
   if (error.status === 409) {
     ctx.blocked = true;
+    basis();
     el('question').textContent = '';
     el('incoming').hidden = true;
     if (!ctx.edited) reply.value = '';
@@ -124,6 +148,7 @@ async function generate(ctx, source = {}) {
   ctx.generating = true;
   ctx.edited = false;
   Object.assign(ctx,source);
+  basis();
   notify();
   hint('正在起草，可直接输入修改', true);
   controls();
@@ -139,7 +164,8 @@ async function generate(ctx, source = {}) {
       if (!await samePeer(ctx)) return;
       if (ctx.edited || reply.value !== previous) return hint('保留了你正在编辑的内容');
       reply.value = result.reply;
-      hint(result.quick ? '快捷草稿，可直接修改' : result.guided ? 'AI 识别需求，请核对草稿' : result.clarification ? '通用追问，请核实后发送' : !result.references ? '草稿仅作追问，请核对' :
+      basis(result.guide);
+      hint(result.guide ? result.guide.reminder : result.quick ? '快捷草稿，可直接修改' : result.guided ? 'AI 识别需求，请核对草稿' : result.clarification ? '通用追问，请核实后发送' : !result.references ? '草稿仅作追问，请核对' :
         result.needsHuman ? '涉及业务细节，请人工核实' : '可直接修改，确认后才发送');
       return;
     }
@@ -295,6 +321,12 @@ el('reply').addEventListener('input',() => {
   controls();
 });
 el('intent').addEventListener('input',controls);
+el('basis').addEventListener('toggle',() => {
+  const box = el('basis');
+  if (!box.open || box.hidden) return;
+  const covered = box.getBoundingClientRect().bottom - el('actions').getBoundingClientRect().top + 10;
+  if (covered > 0) window.scrollBy(0,covered);
+});
 for (const button of topics) button.addEventListener('click',() =>
   generate(current,{ intent:button.dataset.topic, question:undefined }));
 el('compose').addEventListener('click',() =>

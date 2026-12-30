@@ -15,8 +15,9 @@ const intents = {
 export function chatLanguage(text) {
   if (/\p{Script=Han}/u.test(text)) return 'zh';
   if (/\p{Script=Arabic}/u.test(text)) return 'ar';
-  if (/\b(package|cost|shipping|how|would|you|where|when|please|can|my|quote|delivery|price|hi|hello|thank|thanks)\b/i.test(text) && !/\b(bonjour|salut|merci)\b/i.test(text)) return 'en';
-  if (/[àâçéèêëîïôûùüœ]|\b(bonjour|bonsoir|salut|merci|je|est|combien|prix|devis|colis|livraison|pour|vous|svp|quel|quelle|des|mon|une|tarif|peux|au|les|chez|sur|poids)\b/i.test(text)) return 'fr';
+  if (/\b(bonjour|bonsoir|salut|merci|je|combien|prix|devis|colis|livraison|pour|vous|svp|quel|quelle|mon|une|tarifs?|peux|chez|poids|marchandise|entrep[oô]t|suivi|douane|frais|d[eé]lais?|fret|batterie|v[eê]tements?|chaussures|cartons de|au maroc|ch7al)\b/i.test(text)) return 'fr';
+  if (/\b(package|cost|shipping|how|would|you|where|when|please|can|my|quote|delivery|price|hi|hello|thank|thanks)\b/i.test(text)) return 'en';
+  if (/[àâçéèêëîïôûùüœ]|\b(est|des|au|les|sur)\b/i.test(text)) return 'fr';
   return /[a-z]{2,}/i.test(text) ? 'en' : 'zh';
 }
 
@@ -87,6 +88,7 @@ export function createChat({ toolbar, knowledge, config, archive, rate, appKey, 
         assert(msg.state === turn.state, 409, changed);
       }
       if (turn.job?.result) assert(knowledge.current(turn.job.result.sources), 409, '参考知识已变更，请重新生成');
+      if (turn.job?.result?.guide?.historyHit) requireRight(check(),'quoteLibrary');
     }
     if (action === 'draft') {
       const language = input.language ?? turn.language;
@@ -102,7 +104,8 @@ export function createChat({ toolbar, knowledge, config, archive, rate, appKey, 
         valid();
       }
       assert(!running.has(user.id), 429, '已有回复正在生成，请稍后再试');
-      if (!quick) rate('service-ai:' + user.id, config.limit, 60);
+      // 依据明确的本地问答不占用模型配额，仍限制每位员工的起草次数。
+      if (!quick) rate('chat-draft:' + user.id, 24, 60);
       running.add(user.id);
       const job = { id:token(), alternate:!turn.job?.alternate && !!turn.job };
       turn.job = job;
@@ -110,7 +113,8 @@ export function createChat({ toolbar, knowledge, config, archive, rate, appKey, 
         try {
           job.result = quick ? { reply:questionFor({ language, intent:input.intent, manual:true, alternate:job.alternate }),
             quick:true, needsHuman:true, sources:[] } :
-            await draft({ user:check(), question, language, knowledge, config, alternate:job.alternate });
+            await draft({ user:check(), question, language, knowledge, config, alternate:job.alternate,
+              reserveModel:()=>rate('service-ai:' + user.id, config.limit, 60) });
         }
         catch (e) { job.error = e instanceof HttpError ? e : new HttpError(502, '暂未生成回复，可直接编辑'); }
         finally { running.delete(user.id); }
@@ -127,7 +131,7 @@ export function createChat({ toolbar, knowledge, config, archive, rate, appKey, 
       valid();
       assert(job === turn.job, 409, expired);
       return { reply:job.result.reply, needsHuman:job.result.needsHuman, clarification:job.result.clarification,
-        quick:job.result.quick, guided:job.result.guided, references:job.result.sources.length };
+        quick:job.result.quick, guided:job.result.guided, references:job.result.sources.length, guide:job.result.guide };
     }
     if (action === 'confirm') {
       rate('chat-confirm:' + user.id, 20, 60);

@@ -9,7 +9,7 @@ const topics = {
   customs:['product','material','purpose'],
   warehouse:['warehouseCity'], greet:[], thanks:[], other:[],
 };
-const fields = {
+export const fields = {
   warehouseCity:['您想查询的仓库所在城市','la ville de l’entrepôt recherché','the city of the warehouse you’re asking about','المدينة التي تبحثون فيها عن مستودع'],
   product:['货物品名','la nature de la marchandise','the product name','نوع البضاعة'],
   weight:['总毛重','le poids brut total','the total gross weight','الوزن الإجمالي مع التغليف'],
@@ -26,6 +26,17 @@ const fields = {
   composition:['成分说明','la composition','the product composition','مكونات المنتج'],
   material:['货物材质','la matière du produit','the product material','مادة صنع البضاعة'],
   purpose:['具体用途','l’utilisation prévue','the intended use','الغرض من الاستخدام'],
+  count:['件数','le nombre de colis','the number of packages','عدد الطرود'],
+  packaging:['包装方式','le type d’emballage','how it is packed','طريقة التغليف'],
+  batteries:['电池数量','le nombre de batteries','the number of batteries','عدد البطاريات'],
+  mode:['想走海运还是空运','le mode de transport souhaité','whether you prefer sea or air freight','هل تفضلون الشحن البحري أم الجوي'],
+  arrival:['希望收货的时间','la date de livraison souhaitée','when you need the goods','موعد التسليم المطلوب'],
+  suppliers:['供应商数量','le nombre de fournisseurs','the number of suppliers','عدد الموردين'],
+  received:['实际收货情况','ce que vous avez reçu','what you received','ما تسلمتم فعلاً'],
+  shipped:['发货日期','la date d’envoi','the shipping date','تاريخ الإرسال'],
+  powered:['是否含电池','la présence éventuelle de batteries','whether it contains batteries','وجود بطاريات من عدمه'],
+  protection:['外箱和防护包装的照片','des photos du carton et des protections','photos of the carton and padding','صور الكرتون ومواد الحماية'],
+  sizeUnit:['外箱尺寸的单位','l’unité des dimensions indiquées','the unit used for the dimensions','وحدة قياس الأبعاد'],
 };
 const phrases = {
   greet:['您好！请问您想咨询哪方面的物流服务？','Bonjour ! Comment puis-je vous aider ?','Hello! How can I help with your shipment?','مرحباً! كيف يمكنني مساعدتكم بخصوص الشحن؟'],
@@ -67,18 +78,27 @@ function detect(text) {
 
   return '';
 }
-function supplied(text,known) {
+export function supplied(text,known) {
   const given = new Set(known.filter(k => Object.hasOwn(fields,k)));
   if (given.has('destination') || given.has('pickup')) given.add('warehouseCity');
   for (const [key,pattern] of Object.entries({
-    weight:/\d\s*(?:kg|kgs|tonnes?|公斤|千克|吨|斤|كغ|كيلو)/i,
-    size:/\d\s*(?:cbm|m³|m3|立方|方|متر مكعب)|\d+\s*[×x*]\s*\d+\s*[×x*]\s*\d+/i,
+    count:/(?:\d|[一二两三四五六七八九十百])\s*(?:件|箱|包(?!装)|台|托|套|条|个(?!方|立方|月|工作日|小时)|只|双|张|卷|cartons?|caisses?|colis|boxes|box|pcs|packages?|pallets?|كراتين|صناديق|طرود|كرتون)|\b(?:one|a|un|une)\s+(?:box|pallet|package|carton|colis|caisse)\b/i,
+    weight:/(?:\d|[一二两三四五六七八九十百千])\s*(?:kgs?|kilos?|tonnes?|tons?|公斤|千克|吨|斤|كغ|كجم|كيلو|طن)/i,
+    size:/(?:\d|[一二两三四五六七八九十百])\s*(?:cbm|m³|m3|个?立方|个?方|m[eè]tres? cubes?|cubic met(?:ers?|res?)|متر مكعب|م3)|\d+\s*(?:cm|mm|m|厘米|米)?\s*[×x*]\s*\d+(?:[.,]\d+)?\s*(?:cm|mm|m|厘米|米)?\s*[×x*]\s*\d+/i,
     capacity:/\d\s*(?:mah|wh|ah|毫安|瓦时)/i,
-    installed:/内置|装在|安装在|外置|单独包装|integrated|installed|intégrée/i,
-    batteryType:/锂|铅酸|纽扣|镍氢|lithium|ليثيوم/i,
-    photo:/已发.{0,5}(?:照片|图片)|如图|photo (?:attached|ci-jointe)/i,
-    date:/[今明后]天|\d+[月号日]|tomorrow|demain|غد/i,
-    tracking:/\bBS-[A-Z0-9]{10,}\b|(?:单号|运单|tracking|suivi|التتبع)\s*[：:#]?\s*[a-z\d-]{6,}/i,
+    installed:/内置|内装|装在|安装在|外置|单独包装|随货|分开包装|integrated|built.in|installed|intégrée|intégrées|مدمجة|مثبتة/i,
+    batteryType:/锂|铅酸|纽扣|镍氢|lithium|li.ion|ليثيوم/i,
+    photo:/已发.{0,5}(?:照片|图片)|如图|见图|照片.{0,4}发过|photo(?:s)? (?:attached|ci-jointe)|صورة مرفقة/i,
+    date:/[今明后]天|下(?:周|月|星期)|\d+[月号日]|[今明]早|tomorrow|next week|demain|غد/i,
+    tracking:/\bBS-[A-Z0-9]{10,}\b|(?:单号|运单|tracking(?: number)?|suivi|التتبع)\s*(?:是|为|[：:#])?\s*(?=[a-z\d-]*\d)[a-z\d-]{6,}/i,
+    mode:/海运|空运|by (?:sea|air)|(?:sea|air) freight|maritime|aérien|بحري|جوي/i,
+    batteries:/(?:\d+|[一两二三四五六七八九十]+)\s*(?:块|节|个|组)(?:内置)?(?:锂|铅酸|纽扣)?电池|\d+\s*(?:lithium )?batter/i,
+    packaging:/木箱|木架|纸箱|托盘|铁桶|塑料桶|袋装|瓶装|压缩包装|整装|拆装|cartons?|crates?|caisses?|pallets?|palettes?|صناديق|كراتين/i,
+    material:/材质(?:是|为|[:：])|纯棉|棉质|金属|实木|木质|塑料|不锈钢|铝合金|玻璃|橡胶|cotton|coton|plastic|wooden|bois|acier|steel|قطن|خشب/i,
+    purpose:/用途(?:是|为|[:：])|用于|用来|家用|商用|industrial use|used for|destiné|للاستخدام/i,
+    composition:/成分(?:是|为|[:：])|composition\s*[:：]|ingredients?\s*[:：]|مكونات[:：]/i,
+    suppliers:/(?:\d|[一二两三四五六七八九十])\s*家(?:供应商|工厂|厂家)|\d+\s*(?:suppliers|fournisseurs|موردين)/i,
+    received:/少了?\s*(?:\d|[一两二三四五六七八九十])|收到.{0,6}(?:件|箱)|没收到|未收到|丢失|missing\s+\d|lost|manque\s+\d|لم أستلم/i,
   })) {
     if (pattern.test(text)) given.add(key);
     else if (['weight','size','tracking','capacity'].includes(key)) given.delete(key);

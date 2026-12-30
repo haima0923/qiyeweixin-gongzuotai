@@ -272,9 +272,33 @@ export function createServiceDesk(ui) {
     openModal(row.id ? '编辑客服知识' : '新增客服知识', form('article', content, row.id ? `data-id="${row.id}" data-revision="${row.revision}"` : ''));
   }
   const articleBody = row => `<p><b>常见问法</b>　${esc(row.question)}</p><p class="svc-answer">${esc(row.answer)}</p>
-    <p class="svc-boundary">${icon('shield',15)} ${esc(row.limits)}</p>${row.keywords ? `<small>关键词　${esc(row.keywords)}</small>` : ''}`;
+    <p class="svc-boundary">${icon('shield',15)} ${esc(row.limits)}</p>${row.origin ? `<p class="svc-basis">依据　${esc(row.origin)}</p>` : ''}
+    ${row.keywords ? `<small>关键词　${esc(row.keywords)}</small>` : ''}`;
+  function previewForm() {
+    openModal('知识库试问',form('preview',`
+      <p class="form-intro">只用已启用的知识试答。无需选择客户，不保存试问，也不会发送消息。</p>
+      ${area('模拟客户消息','question','20 箱衣服到卡萨布兰卡，询价还需要什么资料？',1000,3,'required dir="auto"')}
+      <div class="svc-actions">${select('回复语言','language',{'':'自动识别语言',zh:'中文',fr:'法语',en:'英语',ar:'阿拉伯语'})}
+        <button class="button primary" type="submit">试问一下</button></div>
+      <div class="svc-preview" role="status" aria-live="polite"></div>`));
+    const field = dialog.querySelector('textarea');
+    field.addEventListener('focus',()=>field.select(),{once:true});
+    const clear = () => dialog.querySelector('.svc-preview')?.replaceChildren();
+    field.addEventListener('input',clear);
+    dialog.querySelector('select').addEventListener('change',clear);
+  }
+  function previewResult(data) {
+    const refs = data.guide?.hint || data.matched;
+    const note = data.guide?.reminder || (data.restricted ? '涉及内部资料或异常要求，请人工核实。' :
+      refs.length ? '找到了相关的自定义知识。单聊中还会由模型结合问法起草。' : '没有匹配到已启用的知识。可新增问答或调整关键词。');
+    return `${data.reply ? `<div class="svc-answer" dir="auto">${esc(data.reply)}</div>` : ''}
+      <p class="svc-boundary">${icon('shield',15)} ${esc(note)}</p>
+      ${data.guide?.historyHit ? '<p class="svc-basis">品名与报价资料库匹配，未使用历史价格。</p>' : ''}
+      ${refs.map(r=>`<div class="svc-basis">${esc(r.title)} · 版本 ${r.revision}${r.origin ? ' · ' + esc(r.origin) : ''}</div>`).join('')}`;
+  }
   function knowledgePage(d) {
     const f = filters.knowledge, manage = can('serviceKnowledge');
+    const preview = manage && can('serviceAI') && state.session.employee.roles.includes('admin');
     const controls = form('filter',`${search(f.q,'搜索问法、关键词或答案')}
       ${select('知识分类','product',{ '':'所有分类', ...Object.fromEntries(d.products.map(p => [p,p])) },f.product)}
       ${manage ? select('启停状态','enabled',{ '':'所有状态','1':'已启用','0':'已停用' },f.enabled) : ''}
@@ -288,8 +312,8 @@ export function createServiceDesk(ui) {
         ${manage ? button('history','版本',r.id,'text') + button('edit-article','编辑',r.id) +
           button('toggle',r.enabled ? '停用' : '启用',r.id,r.enabled ? 'secondary' : 'primary') : ''}</div>
       </footer></article>`).join('');
-    return pageHead('客服知识库','管理常见问答与回复边界。历史运价请到报价资料库查询。', manage ?
-      `<div class="svc-actions">${button('samples','物流问答模板','','secondary','library')}${button('article','新增知识','','primary','plus')}</div>` : '') +
+    return pageHead('客服知识库',`共 ${d.total} 条匹配知识。历史价格仅供内部核价。 `, manage ?
+      `<div class="svc-actions">${preview ? button('preview','试问','','secondary') : ''}${button('samples','物流问答模板','','secondary','library')}${button('article','新增知识','','primary','plus')}</div>` : '') +
       `<section class="panel">${controls}${rows || empty(manage ? '暂无匹配的知识。可以从物流问答模板开始，核对后启用。' : '没有可供参考的已启用知识。')}
         ${pagination(d)}</section>`;
   }
@@ -453,6 +477,7 @@ export function createServiceDesk(ui) {
         case 'unlink':
           return confirm('解除关联',`从 ${esc(c.name)} 的档案解除 ${code(ref)}，原询价及订单会保留。`,'unlink',ref);
         case 'article': return articleForm();
+        case 'preview': return previewForm();
         case 'edit-article': return articleForm(article());
         case 'toggle':
           return confirm(article().enabled ? '停用知识' : '启用知识',`《${esc(article().title)}》将${article().enabled ? '停止用于接待' : '成为员工和 AI 可参考的回答'}。`,'toggle',ref);
@@ -497,6 +522,17 @@ export function createServiceDesk(ui) {
         message = '企微已受理，请查看本人企微应用消息';
         break;
       case 'filter': filters[state.page] = values; return loadPage();
+      case 'preview': {
+        const out = el.querySelector('.svc-preview');
+        out.textContent = '正在核对知识…';
+        try {
+          const result = await api('/service/knowledge/preview',values);
+          if (el.isConnected && el.elements.question.value === values.question && el.elements.language.value === values.language) {
+            out.innerHTML = previewResult(result);
+          }
+        } catch (error) { out.textContent = ''; throw error; }
+        return;
+      }
       case 'find-inquiry': return linkForm(values.q);
       case 'find-contact': return chooseContact(values.q);
       case 'client': {

@@ -46,6 +46,13 @@ body {margin:0;background:#f4f6f9;color:#18283a;font:15px/1.55 -apple-system,Bli
 #status.busy {color:var(--teal)}
 #status.busy::before {content:"";display:inline-block;width:11px;height:11px;border:1.5px solid #c7e6df;border-top-color:var(--teal);border-radius:50%;margin-right:5px;animation:rotate .9s linear infinite}
 #count {white-space:nowrap;font-variant-numeric:tabular-nums}
+#chat #basis {margin-top:10px;border-top:1px solid #edf1f4;font-size:13px}
+#chat #basis summary {color:var(--teal);padding:10px 0 3px}
+#chat #basis .private {float:right;font-size:12px;color:var(--muted)}
+#chat #sources {display:grid;gap:7px;margin-top:6px}
+#chat #sources p {font-size:13px;line-height:1.6}
+#chat #sources p small {display:block;color:#607487;font-size:12px}
+#chat #sources .note {color:#435569;background:#f4f7fa;border-radius:7px;padding:7px 9px}
 #actions {position:sticky;bottom:0;background:linear-gradient(#f4f6f900,#f4f6f9 15px);padding:15px 0 max(4px,env(safe-area-inset-bottom));z-index:2}
 #actions button {height:46px;border-radius:11px;font-size:15px;font-weight:550}
 #chat #send {background:var(--teal);color:white;flex:1;border:0}

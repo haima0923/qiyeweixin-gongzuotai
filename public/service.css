@@ -100,6 +100,11 @@
 .svc-original { margin-bottom:12px; }
 .svc-article { padding:20px; }
 .svc-article .svc-answer { background:#f5f9f8; padding:12px 15px; border-radius:9px; }
+.svc-preview:not(:empty) { margin-top:16px; padding:14px; border-radius:10px; background:#f2f8f6; overflow-wrap:anywhere; line-height:1.65; }
+.svc-preview .svc-answer { font-size:1rem; white-space:pre-wrap; }
+.svc-preview .svc-boundary { margin:8px 0; }
+.svc-preview .svc-basis + .svc-basis { margin-top:5px; }
+form[data-op="preview"] .svc-actions { margin-top:12px; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:10px; }
 .svc-boundary, .svc-basis { font-size:.85rem; color:var(--muted); }
 .svc-alert { color:#864a16; background:#fff4df; border-radius:8px; padding:10px 12px; font-size:.89rem; margin-top:10px; }
 .svc-panel > .svc-alert { margin:14px 16px 0; }

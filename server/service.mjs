@@ -1,11 +1,11 @@
-import { assert, HttpError } from './domain.mjs';
+import { assert, clean, HttpError } from './domain.mjs';
 import { hasPermission as has, roleSettings } from './permissions.mjs';
 import { createClients, canReadClients, pageOf, positiveId, requireRight } from './service-clients.mjs';
 import { createKnowledge } from './service-knowledge.mjs';
-import { aiConfig, createAssistant } from './service-ai.mjs';
+import { aiConfig, createAssistant, previewKnowledge } from './service-ai.mjs';
 import { createServiceNotices } from './service-notices.mjs';
 import { createToolbar } from './service-toolbar.mjs';
-import { createChat } from './service-chat.mjs';
+import { createChat, chatLanguage } from './service-chat.mjs';
 import { createChatArchive } from './service-archive.mjs';
 import { seedServiceDemo } from './service-demo.mjs';
 
@@ -69,6 +69,11 @@ export function createService({ db, domain, demo, env, appKey, appUrl, wecom, ra
     if (get && path === '/knowledge') return knowledge.list(user, q);
     if (post && path === '/knowledge') return knowledge.save(user, input);
     if (post && path === '/knowledge/templates') return knowledge.enableTemplates(user, input);
+    if (post && path === '/knowledge/preview') {
+      rate('knowledge-preview:' + user.id, 30, 60);
+      const question = clean(input.question,1000,'试问内容');
+      return previewKnowledge(user,knowledge,question,input.language || chatLanguage(question));
+    }
     if (post && path === '/match') {
       requireRight(user, 'serviceAI');
       rate('service-match:' + user.id, 60, 60);
